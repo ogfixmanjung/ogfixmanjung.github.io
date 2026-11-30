@@ -953,14 +953,17 @@
 
       const q = listFilter.q.trim().toLowerCase();
       const qDigits = q.replace(/\D/g, '');
+      // Ada carian + tapisan 'Aktif' -> cari dalam semua rekod (termasuk telah diambil)
+      const searchAll = !!q && listFilter.status === 'aktif';
+      const codeHit = (j) => !!q && !!j.pickupCode && j.pickupCode === q;
       const out = jobs.filter((j) => {
-        if (listFilter.status === 'aktif' && !isActive(j)) return false;
+        if (listFilter.status === 'aktif' && !searchAll && !isActive(j)) return false;
         if (listFilter.status === 'waranti' && !(j.status === 'diambil' && warrantyActive(j))) return false;
         if (!['aktif', 'semua', 'waranti'].includes(listFilter.status) && j.status !== listFilter.status) return false;
         if (listFilter.pic === '__none' && j.pic) return false;
         if (listFilter.pic && listFilter.pic !== '__none' && j.pic !== listFilter.pic) return false;
         if (!q) return true;
-        const hay = [j.id, j.customer.name, j.customer.phone, j.device.brand, j.device.model, j.problem, j.pic, j.status !== 'diambil' ? j.pickupCode : '']
+        const hay = [j.id, j.customer.name, j.customer.phone, j.device.brand, j.device.model, j.problem, j.pic, j.pickupCode]
           .join(' ')
           .toLowerCase();
         return hay.includes(q) || (qDigits.length >= 3 && hay.replace(/\D/g, '').includes(qDigits));
@@ -991,9 +994,11 @@
 
       // Susunan: device dalam kedai ikut giliran sampai (#1 paling lama di atas);
       // Telah diambil / Semua / Waranti: terbaru di atas.
-      const newestFirst = ['diambil', 'semua', 'waranti'].includes(listFilter.status);
+      const newestFirst = searchAll || ['diambil', 'semua', 'waranti'].includes(listFilter.status);
       const asc = (a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0);
       out.sort((a, b) => (newestFirst ? -asc(a, b) : asc(a, b)));
+      // Carian semua rekod: device dalam kedai dahulu, kemudian yang telah diambil
+      if (searchAll) out.sort((a, b) => isActive(b) - isActive(a));
       const queue = {};
       jobs
         .filter(isActive)
@@ -1006,9 +1011,9 @@
         return `<span class="${d >= 7 ? 'days-old' : ''}">${d === 0 ? 'Hari ini' : d + ' hari'}</span>`;
       };
 
-      $('#listCount').textContent = `${out.length} rekod ditemui · ${todayN} diterima hari ini · ${
-        newestFirst ? 'terbaru di atas' : 'ikut giliran sampai (paling lama di atas)'
-      }`;
+      $('#listCount').textContent = searchAll
+        ? `${out.length} rekod ditemui dalam semua rekod (termasuk telah diambil) · terbaru di atas`
+        : `${out.length} rekod ditemui · ${todayN} diterima hari ini · ${newestFirst ? 'terbaru di atas' : 'ikut giliran sampai (paling lama di atas)'}`;
       $('#list').innerHTML = out.length
         ? `<div class="jhead" aria-hidden="true"><div>#</div><div>No. resit</div><div>Device</div><div>Pelanggan</div><div>Status</div><div>${
             newestFirst ? 'Tarikh' : 'Dalam kedai'
@@ -1017,7 +1022,13 @@
             .map(
               (j) => `<a class="job jrow" href="#/job/${encodeURIComponent(j.id)}">
               <div class="c-q">${queue[j.id] ? '#' + queue[j.id] : ''}</div>
-              <div class="c-id job-top"><strong>${esc(j.id)}</strong>${j.pickupCode && j.status !== 'diambil' ? ` <span class="kod">🔑 ${esc(j.pickupCode)}</span>` : ''}</div>
+              <div class="c-id job-top"><strong>${esc(j.id)}</strong>${
+                j.pickupCode && j.status !== 'diambil'
+                  ? ` <span class="kod">🔑 ${esc(j.pickupCode)}</span>`
+                  : codeHit(j)
+                    ? ` <span class="kod kod-old">🔑 kod lama ${esc(j.pickupCode)}</span>`
+                    : ''
+              }</div>
               <div class="c-dev"><span class="job-dev">${esc([j.device.brand, j.device.model].filter(Boolean).join(' '))}</span>${
                 j.status !== 'diambil' && (j.warrantyOf || ['kedai', 'pengeluar'].includes(j.intakeWarranty))
                   ? ` <span class="kod">🛡 ${j.warrantyOf ? 'Claim waranti' : esc(INTAKE_WARRANTY[j.intakeWarranty])}</span>`
@@ -2818,7 +2829,7 @@
   /* ---------------- start ---------------- */
   /* ---------- semakan versi: pastikan semua telefon guna versi terbaru ----------
      Bila kemaskini app: naikkan APP_VERSION, version.json dan ?v= dalam index.html/resit.html */
-  const APP_VERSION = '23';
+  const APP_VERSION = '24';
 
   async function latestVersion() {
     try {
