@@ -12,7 +12,7 @@ import { addDays, fmtDate, isLate, isOpen, klToday, pct } from '@/lib/format';
 import { must, useAsync } from '@/lib/hooks';
 import { compressImage } from '@/lib/image';
 import { sb } from '@/lib/supabase';
-import type { Staff, StaffDepartment, Task } from '@/lib/types';
+import type { Staff, Task } from '@/lib/types';
 
 export default function StaffViewPage() {
   return (
@@ -23,7 +23,7 @@ export default function StaffViewPage() {
 }
 
 function StaffView() {
-  const { t, refs, refName, isOwner, me, staffName, toast, toastError, reloadRefs, reloadMe } = useApp();
+  const { t, refs, refName, isOwner, me, toast, toastError, reloadRefs, reloadMe } = useApp();
   const id = useSearchParams().get('id') || '';
   const router = useRouter();
   const [editing, setEditing] = useState(false);
@@ -33,12 +33,11 @@ function StaffView() {
 
   const { data, loading, reload } = useAsync(async () => {
     const c = sb();
-    const [s, d, tasks] = await Promise.all([
+    const [s, tasks] = await Promise.all([
       c.from('staff').select('*').eq('id', id).maybeSingle(),
-      c.from('staff_departments').select('*').eq('staff_id', id),
       c.from('tasks').select('*').eq('assignee_id', id).gte('assigned_date', from).order('assigned_date', { ascending: false }).limit(500),
     ]);
-    return { staff: must(s) as Staff | null, depts: (must(d) as StaffDepartment[]) || [], tasks: (must(tasks) as Task[]) || [] };
+    return { staff: must(s) as Staff | null, tasks: (must(tasks) as Task[]) || [] };
   }, [id, from]);
 
   if (loading && !data) return <Loading />;
@@ -51,7 +50,6 @@ function StaffView() {
         <PageHeader title={t('staff.edit')} subtitle={s.full_name} />
         <StaffForm
           staff={s}
-          departmentIds={data!.depts.map((d) => ({ id: d.department_id, primary: d.is_primary }))}
           onSaved={() => {
             toast(t('common.saved'));
             setEditing(false);
@@ -140,13 +138,6 @@ function StaffView() {
             <Badge tone={s.role === 'owner' ? 'brand' : s.role === 'supervisor' ? 'purple' : 'neutral'}>{t(`role.${s.role}`)}</Badge>
             <Badge tone={s.employment_status === 'active' ? 'green' : s.employment_status === 'on_leave' ? 'amber' : 'red'}>{t(`empStatus.${s.employment_status}`)}</Badge>
             <Badge>{t(`empType.${s.employment_type}`)}</Badge>
-            {data!.depts
-              .sort((a, b) => Number(b.is_primary) - Number(a.is_primary))
-              .map((d) => (
-                <Badge key={d.department_id} tone={d.is_primary ? 'brand' : 'neutral'}>
-                  {refName(refs.departments.find((x) => x.id === d.department_id))}
-                </Badge>
-              ))}
           </div>
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-neutral-600 dark:text-neutral-400">
             <span className="inline-flex items-center gap-1">
@@ -187,7 +178,6 @@ function StaffView() {
           <SectionTitle>{t('staff.profile')}</SectionTitle>
           <dl className="grid grid-cols-2 gap-3 text-sm">
             <Row label={t('staff.startDate')}>{fmtDate(s.start_date)}</Row>
-            <Row label={t('staff.supervisor')}>{s.supervisor_id ? staffName(s.supervisor_id) : '—'}</Row>
             <Row label={t('staff.branch')}>{refs.branches.find((b) => b.id === s.branch_id)?.name || '—'}</Row>
             <Row label={t('staff.skillLevel')}>{s.skill_level === null ? '—' : t(`staff.skill.${s.skill_level}` as 'staff.skill.0')}</Row>
             <Row label={t('staff.account')}>{s.user_id ? t('staff.accountLinked') : t('staff.accountPending')}</Row>

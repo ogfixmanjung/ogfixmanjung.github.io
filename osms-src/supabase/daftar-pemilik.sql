@@ -17,10 +17,3 @@ values (
   public.kl_today()
 )
 on conflict (email) do update set role = 'owner';
-
-insert into public.staff_departments (staff_id, department_id, is_primary)
-select s.id, d.id, true
-from public.staff s, public.departments d
-where s.email = lower('EMAIL_PEMILIK@gmail.com')   -- ◄ tukar (sama seperti di atas)
-  and d.name = 'Pengurusan'
-on conflict do nothing;

@@ -53,7 +53,7 @@ export function PeriodSelect({
   );
 }
 
-/** Senarai pekerja yang boleh dipilih oleh pengguna semasa (pemilik: semua; supervisor: diri + seliaan) */
+/** Senarai pekerja yang boleh dipilih oleh pengguna semasa (pemilik: semua) */
 export function useManagedStaff() {
   const { refs, me, isOwner } = useApp();
   return refs.directory.filter(

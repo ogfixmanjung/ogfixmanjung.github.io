@@ -39,7 +39,7 @@ async function step(name, fn) {
     console.log('  ✓', name);
   } catch (e) {
     console.error('  ✗', name, '\n   ', e.message.split('\n')[0]);
-    for (const x of [owner, staff, sup]) if (x) await x.page.screenshot({ path: `${SHOTS}/FAIL-${name.slice(0, 20).replace(/\W+/g, '_')}-${x.page.context()._who || ''}${Math.random().toString(36).slice(2, 5)}.png` }).catch(() => {});
+    for (const x of [owner, staff]) if (x) await x.page.screenshot({ path: `${SHOTS}/FAIL-${name.slice(0, 20).replace(/\W+/g, '_')}-${x.page.context()._who || ''}${Math.random().toString(36).slice(2, 5)}.png` }).catch(() => {});
     process.exitCode = 1;
   }
 }
@@ -77,10 +77,10 @@ await step('daftar dengan email tidak berdaftar ditolak', async () => {
   await ctx.close();
 });
 
-var owner, staff, sup;
+var owner, staff;
+const sup = { get page() { return owner.page; } };
 owner = await session('owner');
 staff = await session('staff', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
-sup = await session('supervisor');
 
 console.log('Pemilik');
 await step('dashboard pemilik dipaparkan', async () => {
@@ -90,20 +90,20 @@ await step('dashboard pemilik dipaparkan', async () => {
 });
 
 let newStaffEmail = `baharu${Date.now()}@ogfix.test`;
-await step('pemilik tambah pekerja baharu dengan dua jabatan', async () => {
+await step('pemilik tambah pekerja baharu', async () => {
   const p = owner.page;
   await p.goto(`${BASE}/staff/new/`);
   await p.getByLabel('Nama penuh').fill('Aiman Baharu');
   await p.getByLabel('Email log masuk').fill(newStaffEmail);
   await p.getByLabel('Jawatan').selectOption({ label: 'Sales Executive' });
-  await p.getByRole('button', { name: 'Sales', exact: true }).click();
-  await p.getByRole('button', { name: 'Marketing', exact: true }).click();
-  await p.getByLabel('Penyelia').selectOption({ label: 'Supervisor Ujian (Supervisor)' });
+  if (await p.getByLabel('Penyelia').count()) throw new Error('medan Penyelia masih ada');
+  const roles = await p.getByLabel('Akses sistem').locator('option').allTextContents();
+  assert.deepEqual(roles, ['Pekerja', 'Pemilik']);
   await shot(p, '02-staff-form');
   await p.getByRole('button', { name: 'Simpan' }).click();
   await p.waitForURL(/\/staff\/view\/\?id=/);
   await p.getByText('Belum mendaftar').first().waitFor();
-  await p.getByText('Marketing').first().waitFor();
+  await p.getByText('Sales Executive').first().waitFor();
   await shot(p, '03-staff-profile');
 });
 
@@ -177,14 +177,14 @@ await step('pekerja mula, tanda checklist, muat naik bukti dan hantar', async ()
   await p.getByText('Tugasan anda sedang menunggu semakan.').waitFor();
 });
 
-console.log('Supervisor');
-await step('supervisor nampak tugasan dalam senarai kelulusan', async () => {
+console.log('Semakan oleh pemilik');
+await step('pemilik nampak tugasan dalam senarai kelulusan', async () => {
   const p = sup.page;
   await p.goto(`${BASE}/approvals/`);
   await p.getByText('Kemas & susun rak aksesori').waitFor();
   await shot(p, '08-approvals');
 });
-await step('supervisor minta pembetulan (perlu sebab)', async () => {
+await step('pemilik minta pembetulan (perlu sebab)', async () => {
   const p = sup.page;
   await p.getByText('Kemas & susun rak aksesori').click();
   await p.getByRole('button', { name: 'Minta pembetulan' }).click();
@@ -203,7 +203,7 @@ await step('pekerja nampak sebab pembetulan, sambung dan hantar semula', async (
   await p.getByRole('button', { name: 'Hantar untuk semakan' }).click();
   await p.getByText('Tugasan dihantar untuk semakan').waitFor();
 });
-await step('supervisor luluskan dengan penilaian kualiti 4 → 16 mata', async () => {
+await step('pemilik luluskan dengan penilaian kualiti 4 → 16 mata', async () => {
   const p = sup.page;
   await p.goto(taskUrl);
   await p.getByRole('button', { name: 'Luluskan' }).click();
@@ -224,13 +224,13 @@ await step('pekerja nampak tugasan selesai & mata bulan ini', async () => {
 });
 
 console.log('Template & tugasan berulang');
-await step('pemilik cipta tugasan berulang harian untuk jabatan Phone Repair', async () => {
+await step('pemilik cipta tugasan berulang harian untuk pekerja tertentu', async () => {
   const p = owner.page;
   await p.goto(`${BASE}/templates/edit/`);
   await p.getByLabel('Tajuk tugasan').fill('Semak & cas alat repair');
   await p.getByRole('tab', { name: 'Setiap hari' }).click();
-  await p.getByRole('tab', { name: 'Semua dalam jabatan' }).click();
-  await p.getByLabel('Jabatan').selectOption({ label: 'Phone Repair' });
+  await p.getByRole('tab', { name: 'Pekerja tertentu' }).click();
+  await p.getByRole('button', { name: /Staff Ujian/ }).click();
   const item = p.getByLabel('Tambah item');
   await item.fill('Cas soldering station');
   await item.press('Enter');
@@ -240,7 +240,7 @@ await step('pemilik cipta tugasan berulang harian untuk jabatan Phone Repair', a
   await p.getByText('Semak & cas alat repair').waitFor();
   await shot(p, '11-templates');
 });
-await step('tugasan berulang dijana untuk pekerja jabatan', async () => {
+await step('tugasan berulang dijana untuk pekerja dipilih', async () => {
   const p = staff.page;
   await p.goto(`${BASE}/tasks/`);
   await p.getByRole('tab', { name: 'Hari ini' }).click();
@@ -253,16 +253,17 @@ await step('pekerja tidak boleh buka halaman tetapan / pekerja', async () => {
   await p.goto(`${BASE}/settings/`);
   await p.getByText('Anda tidak mempunyai kebenaran').waitFor();
 });
-await step('tetapan: tambah jabatan baharu', async () => {
+await step('tetapan: tambah jawatan baharu & tiada tab jabatan', async () => {
   const p = owner.page;
   await p.goto(`${BASE}/settings/`);
-  await p.getByRole('tab', { name: 'Jabatan' }).click();
+  if (await p.getByRole('tab', { name: 'Jabatan' }).count()) throw new Error('tab Jabatan masih ada');
+  await p.getByRole('tab', { name: 'Jawatan' }).click();
   await p.getByRole('button', { name: 'Tambah baharu' }).click();
-  await p.getByRole('dialog').getByLabel(/^Nama\*?$/).fill('Gudang & Stok');
+  await p.getByRole('dialog').getByLabel(/^Nama\*?$/).fill('Penyelaras Stok');
   await p.getByRole('dialog').getByRole('button', { name: 'Simpan' }).click();
-  await p.getByText('Gudang & Stok').waitFor();
+  await p.getByText('Penyelaras Stok').waitFor();
   await p.getByRole('tab', { name: 'Log audit' }).click();
-  await p.getByText('Gudang & Stok').first().waitFor();
+  await p.getByText('Penyelaras Stok').first().waitFor();
   await shot(p, '12-audit');
 });
 await step('tukar bahasa ke English & mod gelap', async () => {

@@ -61,31 +61,18 @@ export function ChecklistEditor({ items, onChange }: { items: string[]; onChange
   );
 }
 
-/** Pilih seorang atau lebih pekerja, dengan pilihan pantas ikut jabatan */
+/** Pilih seorang atau lebih pekerja */
 export function StaffPicker({ value, onChange, multiple = true, excludeSelf }: { value: string[]; onChange: (v: string[]) => void; multiple?: boolean; excludeSelf?: boolean }) {
-  const { t, refs, refName, me, isOwner } = useApp();
+  const { t, me, isOwner } = useApp();
   const staff = useManagedStaff().filter((s) => (excludeSelf || !isOwner ? s.id !== me?.id : true));
   const toggle = (id: string) => {
     if (!multiple) return onChange([id]);
     onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
   };
-  const pickDept = (deptId: string) => {
-    const ids = refs.staffDepartments.filter((x) => x.department_id === deptId).map((x) => x.staff_id);
-    const allowed = ids.filter((id) => staff.some((s) => s.id === id));
-    onChange(Array.from(new Set([...value, ...allowed])));
-  };
   return (
     <div className="space-y-2">
       {multiple && (
         <div className="flex flex-wrap gap-1.5">
-          <span className="self-center text-xs text-neutral-500">{t('taskForm.byDepartment')}:</span>
-          {refs.departments
-            .filter((d) => d.is_active)
-            .map((d) => (
-              <button key={d.id} type="button" onClick={() => pickDept(d.id)} className="rounded-full bg-neutral-100 px-2.5 py-1 text-xs font-medium text-neutral-700 hover:bg-brand-50 hover:text-brand-700 dark:bg-neutral-800 dark:text-neutral-300">
-                + {refName(d)}
-              </button>
-            ))}
           {value.length > 0 && (
             <button type="button" onClick={() => onChange([])} className="rounded-full px-2.5 py-1 text-xs text-neutral-500 hover:underline">
               {t('common.reset')}
