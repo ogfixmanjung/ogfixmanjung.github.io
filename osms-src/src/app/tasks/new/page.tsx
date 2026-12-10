@@ -20,7 +20,7 @@ export default function NewTaskPage() {
   );
 }
 
-const TYPES: TaskType[] = ['individual', 'daily', 'weekly', 'monthly', 'group', 'department', 'special', 'emergency'];
+const TYPES: TaskType[] = ['individual', 'daily', 'weekly', 'monthly', 'group', 'special', 'emergency'];
 const PRIORITIES: Priority[] = ['low', 'medium', 'high', 'urgent'];
 
 interface FormState {

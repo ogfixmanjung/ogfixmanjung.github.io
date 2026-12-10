@@ -5,20 +5,19 @@ import { useApp } from '@/lib/app';
 import { must } from '@/lib/hooks';
 import { sb } from '@/lib/supabase';
 import type { EmploymentStatus, EmploymentType, Role, Staff } from '@/lib/types';
-import { Button, Card, Field, Input, Select, Textarea, cx } from './ui';
+import { Button, Card, Field, Input, Select, Textarea } from './ui';
 
 interface Props {
   staff?: Staff;
-  departmentIds?: { id: string; primary: boolean }[];
   onSaved: (id: string) => void;
   onCancel: () => void;
 }
 
-const ROLES: Role[] = ['staff', 'supervisor', 'owner'];
+const ROLES: Role[] = ['staff', 'owner'];
 const STATUSES: EmploymentStatus[] = ['active', 'on_leave', 'inactive', 'resigned'];
 const TYPES: EmploymentType[] = ['full_time', 'part_time', 'contract', 'intern'];
 
-export function StaffForm({ staff, departmentIds = [], onSaved, onCancel }: Props) {
+export function StaffForm({ staff, onSaved, onCancel }: Props) {
   const { t, refs, refName, me, toastError, reloadRefs } = useApp();
   const self = staff?.id === me?.id;
   const [busy, setBusy] = useState(false);
@@ -39,23 +38,8 @@ export function StaffForm({ staff, departmentIds = [], onSaved, onCancel }: Prop
     job_scope: staff?.job_scope || '',
     work_schedule: staff?.work_schedule || '',
     skill_level: staff?.skill_level ?? '',
-    departments: departmentIds,
   });
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
-  const supervisors = refs.directory.filter((d) => (d.role === 'supervisor' || d.role === 'owner') && d.id !== staff?.id && d.employment_status !== 'resigned');
-
-  function toggleDept(id: string) {
-    const has = f.departments.find((d) => d.id === id);
-    if (has) set('departments', f.departments.filter((d) => d.id !== id));
-    else set('departments', [...f.departments, { id, primary: f.departments.length === 0 }]);
-  }
-
-  function setPrimary(id: string) {
-    set(
-      'departments',
-      f.departments.map((d) => ({ ...d, primary: d.id === id })),
-    );
-  }
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -93,19 +77,6 @@ export function StaffForm({ staff, departmentIds = [], onSaved, onCancel }: Prop
         const created = must(await c.from('staff').insert(row).select('id').single()) as { id: string };
         id = created.id;
       }
-      // Jabatan: buang yang tidak dipilih, kemudian simpan pilihan semasa
-      const keep = f.departments.map((d) => d.id);
-      const del = c.from('staff_departments').delete().eq('staff_id', id!);
-      must(await (keep.length ? del.not('department_id', 'in', `(${keep.join(',')})`) : del).select('staff_id'));
-      if (f.departments.length) {
-        const hasPrimary = f.departments.some((d) => d.primary);
-        must(
-          await c
-            .from('staff_departments')
-            .upsert(f.departments.map((d, i) => ({ staff_id: id!, department_id: d.id, is_primary: hasPrimary ? d.primary : i === 0 })))
-            .select('staff_id'),
-        );
-      }
       await reloadRefs();
       onSaved(id!);
     } catch (e2) {
@@ -135,7 +106,7 @@ export function StaffForm({ staff, departmentIds = [], onSaved, onCancel }: Prop
         </Field>
         <Field label={t('staff.role')} htmlFor="role">
           <Select id="role" value={f.role} disabled={self} onChange={(e) => set('role', e.target.value as Role)}>
-            {ROLES.map((r) => (
+            {(staff?.role === 'supervisor' ? [...ROLES, 'supervisor' as Role] : ROLES).map((r) => (
               <option key={r} value={r}>
                 {t(`role.${r}`)}
               </option>
@@ -157,44 +128,6 @@ export function StaffForm({ staff, departmentIds = [], onSaved, onCancel }: Prop
               ))}
           </Select>
         </Field>
-        <Field label={t('staff.supervisor')} htmlFor="sup">
-          <Select id="sup" value={f.supervisor_id} onChange={(e) => set('supervisor_id', e.target.value)}>
-            <option value="">—</option>
-            {supervisors.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.full_name} ({t(`role.${s.role}`)})
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <div className="sm:col-span-2">
-          <Field label={t('staff.departments')}>
-            <div className="flex flex-wrap gap-2">
-              {refs.departments
-                .filter((d) => d.is_active || f.departments.some((x) => x.id === d.id))
-                .map((d) => {
-                  const sel = f.departments.find((x) => x.id === d.id);
-                  return (
-                    <span key={d.id} className={cx('inline-flex items-center overflow-hidden rounded-full ring-1', sel ? 'ring-brand-600' : 'ring-neutral-200 dark:ring-neutral-700')}>
-                      <button type="button" onClick={() => toggleDept(d.id)} aria-pressed={Boolean(sel)} className={cx('px-3 py-1.5 text-sm', sel && 'bg-brand-700 font-medium text-white')}>
-                        {refName(d)}
-                      </button>
-                      {sel && (
-                        <button
-                          type="button"
-                          onClick={() => setPrimary(d.id)}
-                          className={cx('border-l border-white/30 px-2 py-1.5 text-xs', sel.primary ? 'bg-brand-900 text-white' : 'bg-brand-600 text-white/80')}
-                          title={t('staff.primary')}
-                        >
-                          {sel.primary ? `★ ${t('staff.primary')}` : '☆'}
-                        </button>
-                      )}
-                    </span>
-                  );
-                })}
-            </div>
-          </Field>
-        </div>
         {refs.branches.length > 0 && (
           <Field label={t('staff.branch')} htmlFor="br">
             <Select id="br" value={f.branch_id} onChange={(e) => set('branch_id', e.target.value)}>

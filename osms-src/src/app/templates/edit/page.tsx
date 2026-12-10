@@ -19,7 +19,7 @@ export default function TemplateEditPage() {
   );
 }
 
-const TYPES: TaskType[] = ['daily', 'weekly', 'monthly', 'individual', 'group', 'department', 'special', 'emergency'];
+const TYPES: TaskType[] = ['daily', 'weekly', 'monthly', 'individual', 'group', 'special', 'emergency'];
 
 function TemplateEdit() {
   const { t, refs, refName, me, isOwner, isManager, toast, toastError } = useApp();
@@ -69,7 +69,7 @@ function TemplateEdit() {
           estimated_minutes: tpl.estimated_minutes ? String(tpl.estimated_minutes) : '',
           checklist: tpl.checklist.map((c) => (typeof c === 'string' ? c : c.text)),
           requires_proof: tpl.requires_proof,
-          assign_mode: tpl.assign_mode,
+          assign_mode: tpl.assign_mode === 'department' ? 'individual' : tpl.assign_mode,
           assignee_ids: tpl.assignee_ids,
           department_id: tpl.department_id || '',
           recurrence: tpl.recurrence,
@@ -103,7 +103,6 @@ function TemplateEdit() {
     const err: Record<string, string> = {};
     if (f.title.trim().length < 2) err.title = t('common.required');
     if (f.assign_mode === 'individual' && !f.assignee_ids.length) err.assignees = t('taskForm.selectStaff');
-    if (f.assign_mode === 'department' && !f.department_id) err.department = t('common.required');
     const monthDays = f.recurrence === 'monthly' ? parseMonthDays() : null;
     if (f.recurrence === 'monthly' && !monthDays) err.month_days = '1–31';
     if (f.starts_on && f.ends_on && f.ends_on < f.starts_on) err.ends_on = '≥ ' + f.starts_on;
@@ -245,26 +244,12 @@ function TemplateEdit() {
           <Segmented
             value={f.assign_mode}
             onChange={(v) => set('assign_mode', v)}
-            options={(isOwner ? (['individual', 'department', 'all'] as AssignMode[]) : (['individual'] as AssignMode[])).map((m) => ({ value: m, label: t(`assignMode.${m}`) }))}
+            options={(isOwner ? (['individual', 'all'] as AssignMode[]) : (['individual'] as AssignMode[])).map((m) => ({ value: m, label: t(`assignMode.${m}`) }))}
           />
         </Field>
         {f.assign_mode === 'individual' && (
           <Field label={t('taskForm.assignTo')} error={errors.assignees}>
             <StaffPicker value={f.assignee_ids} onChange={(v) => set('assignee_ids', v)} />
-          </Field>
-        )}
-        {f.assign_mode === 'department' && (
-          <Field label={t('templates.department')} error={errors.department} htmlFor="dept">
-            <Select id="dept" value={f.department_id} onChange={(e) => set('department_id', e.target.value)}>
-              <option value="">—</option>
-              {refs.departments
-                .filter((d) => d.is_active)
-                .map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {refName(d)}
-                  </option>
-                ))}
-            </Select>
           </Field>
         )}
       </Card>

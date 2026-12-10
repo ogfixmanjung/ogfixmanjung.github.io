@@ -9,7 +9,7 @@ import { must, useAsync } from '@/lib/hooks';
 import { sb } from '@/lib/supabase';
 import type { Branch, RefItem, Settings } from '@/lib/types';
 
-type Tab = 'general' | 'departments' | 'positions' | 'categories' | 'branches' | 'audit';
+type Tab = 'general' | 'positions' | 'categories' | 'branches' | 'audit';
 
 export default function SettingsPage() {
   const { t, isOwner } = useApp();
@@ -24,7 +24,6 @@ export default function SettingsPage() {
         className="max-w-full"
         options={[
           { value: 'general', label: t('settings.company') },
-          { value: 'departments', label: t('settings.departments') },
           { value: 'positions', label: t('settings.positions') },
           { value: 'categories', label: t('settings.categories') },
           { value: 'branches', label: t('settings.branches') },
@@ -32,7 +31,6 @@ export default function SettingsPage() {
         ]}
       />
       {tab === 'general' && <General />}
-      {tab === 'departments' && <RefList table="departments" />}
       {tab === 'positions' && <RefList table="positions" />}
       {tab === 'categories' && <RefList table="task_categories" withColor />}
       {tab === 'branches' && <Branches />}
@@ -86,7 +84,6 @@ function General() {
       </Card>
       <Card className="space-y-2">
         <SectionTitle>{t('settings.taskRules')}</SectionTitle>
-        <Toggle checked={s.tasks.supervisor_can_approve} onChange={(v) => setS({ ...s, tasks: { ...s.tasks, supervisor_can_approve: v } })} label={t('settings.supervisorApprove')} />
         <Toggle checked={s.tasks.require_checklist_complete} onChange={(v) => setS({ ...s, tasks: { ...s.tasks, require_checklist_complete: v } })} label={t('settings.requireChecklist')} />
       </Card>
       <div className="flex justify-end">

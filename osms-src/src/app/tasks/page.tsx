@@ -3,7 +3,7 @@
 import { ClipboardList, Plus, Search } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useMemo, useState } from 'react';
-import { DepartmentSelect, PeriodSelect, StaffSelect, periodRange, type Period } from '@/components/filters';
+import { PeriodSelect, StaffSelect, periodRange, type Period } from '@/components/filters';
 import { TaskRow } from '@/components/task-bits';
 import { Card, Empty, Input, LinkButton, Loading, PageHeader, Segmented, Select } from '@/components/ui';
 import { useApp } from '@/lib/app';
@@ -82,14 +82,13 @@ function MyTasks() {
 }
 
 function ManagerTasks() {
-  const { t, refs } = useApp();
+  const { t } = useApp();
   const params = useSearchParams();
   const qsFrom = params.get('from');
   const qsTo = params.get('to');
   const [period, setPeriod] = useState<Period>(qsFrom && qsTo ? 'custom' : 'today');
   const [custom, setCustom] = useState({ from: qsFrom || klToday(), to: qsTo || klToday() });
   const [staffId, setStaffId] = useState(params.get('staff') || '');
-  const [deptId, setDeptId] = useState('');
   const [status, setStatus] = useState(params.get('status') || '');
   const [search, setSearch] = useState('');
   const range = periodRange(period, custom);
@@ -100,13 +99,10 @@ function ManagerTasks() {
     return must(await q.limit(2000)) as Task[];
   }, [range.from, range.to, staffId]);
 
-  const deptMembers = useMemo(() => new Set(refs.staffDepartments.filter((x) => x.department_id === deptId).map((x) => x.staff_id)), [refs.staffDepartments, deptId]);
-
   const list = useMemo(() => {
     const s = search.trim().toLowerCase();
     return sortTasks(
       (data || []).filter((x) => {
-        if (deptId && !deptMembers.has(x.assignee_id)) return false;
         if (status === 'open' && !isOpen(x)) return false;
         if (status === 'late' && !isLate(x)) return false;
         if (status && status !== 'open' && status !== 'late' && x.status !== status) return false;
@@ -114,7 +110,7 @@ function ManagerTasks() {
         return true;
       }),
     );
-  }, [data, deptId, deptMembers, status, search]);
+  }, [data, status, search]);
 
   return (
     <div className="space-y-5">
@@ -129,7 +125,6 @@ function ManagerTasks() {
       <div className="flex flex-wrap gap-2">
         <PeriodSelect value={period} onChange={setPeriod} custom={custom} onCustom={setCustom} />
         <StaffSelect value={staffId} onChange={setStaffId} />
-        <DepartmentSelect value={deptId} onChange={setDeptId} />
         <Select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status" className="w-auto min-w-40">
           {STATUS_FILTERS.map((s) => (
             <option key={s} value={s}>

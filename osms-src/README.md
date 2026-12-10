@@ -107,7 +107,7 @@ Supabase Dashboard → **Authentication**:
 ### 3.6 Tambah pekerja
 
 1. Log masuk sebagai Pemilik, kemudian **Pekerja → Tambah pekerja**.
-2. Isi nama, **email** pekerja, jawatan, jabatan (boleh lebih daripada satu), penyelia dan peranan (Pekerja / Supervisor / Pemilik).
+2. Isi nama, **email** pekerja, jawatan dan akses sistem (Pekerja / Pemilik).
 3. Minta pekerja buka sistem, tekan **Daftar akaun** dan guna email yang sama. Akaun dipautkan secara automatik.
 
 > Hanya email yang telah ditambah oleh Pemilik boleh mendaftar. Orang luar tidak boleh membuka akaun.
@@ -118,14 +118,13 @@ Supabase Dashboard → **Authentication**:
 
 Untuk menguji sebelum digunakan secara rasmi:
 
-1. Buka [`supabase/akaun-ujian.sql`](supabase/akaun-ujian.sql) dan **tukar tiga kata laluan** di bahagian atas (minimum 8 aksara).
-2. Jalankan di **SQL Editor**. Tiga akaun akan dicipta (email sudah disahkan):
+1. Buka [`supabase/akaun-ujian.sql`](supabase/akaun-ujian.sql) dan **tukar dua kata laluan** di bahagian atas (minimum 8 aksara).
+2. Jalankan di **SQL Editor**. Dua akaun akan dicipta (email sudah disahkan):
 
 | Akaun | Email | Peranan |
 |---|---|---|
 | Owner | `owner.ujian@ogfix.test` | Pemilik: akses penuh |
-| Supervisor | `supervisor.ujian@ogfix.test` | Supervisor: menyelia Staff Ujian |
-| Staff | `staff.ujian@ogfix.test` | Pekerja (Technician, jabatan Phone + Laptop Repair) |
+| Staff | `staff.ujian@ogfix.test` | Pekerja (Technician) |
 
 3. Sebelum sistem digunakan secara rasmi, jalankan [`supabase/buang-akaun-ujian.sql`](supabase/buang-akaun-ujian.sql). Semua akaun `@ogfix.test` dan data ujiannya akan dibuang. Akaun sebenar tidak disentuh.
 
@@ -135,18 +134,18 @@ Untuk menguji sebelum digunakan secara rasmi:
 
 ## 5. Panduan penggunaan
 
-### Pemilik / Supervisor
+### Pemilik
 
 | Tugas | Cara |
 |---|---|
-| Lihat prestasi | **Dashboard**: tapis ikut tarikh, pekerja, jabatan dan cawangan. Klik mana-mana kad untuk lihat senarai. |
-| Beri tugasan | **Tugasan baharu**: pilih seorang atau ramai pekerja (atau tekan nama jabatan untuk pilih semua ahli), isi tajuk, keutamaan, mata, tarikh akhir, checklist, dan tanda *Perlu bukti* jika mahu gambar. |
-| Tugasan berulang | **Template & Berulang → Template baharu**: pilih *Setiap hari / minggu / bulan*, hari, masa akhir dan kepada siapa (pekerja tertentu, jabatan atau semua). Tugasan dijana secara automatik setiap hari. |
+| Lihat prestasi | **Dashboard**: tapis ikut tarikh, pekerja dan cawangan. Klik mana-mana kad untuk lihat senarai. |
+| Beri tugasan | **Tugasan baharu**: pilih seorang atau ramai pekerja, isi tajuk, keutamaan, mata, tarikh akhir, checklist, dan tanda *Perlu bukti* jika mahu gambar. |
+| Tugasan berulang | **Template & Berulang → Template baharu**: pilih *Setiap hari / minggu / bulan*, hari, masa akhir dan kepada siapa (pekerja tertentu atau semua pekerja). Tugasan dijana secara automatik setiap hari. |
 | Guna template | Semasa cipta tugasan, pilih **Guna template**, atau tekan **Guna sekarang** pada kad template. |
 | Semak & luluskan | **Kelulusan**: buka tugasan, lihat checklist, bukti dan catatan, kemudian **Luluskan** (pilih kualiti 1–5) atau **Minta pembetulan** (wajib nyatakan sebab). |
 | Pengecualian KPI | Dalam tugasan, pilih **Kecualikan daripada KPI** untuk cuti diluluskan, tiada stok atau faktor luar kawalan. Sebab wajib diisi. |
-| Urus pekerja | **Pekerja**: profil, jabatan, penyelia, status (Aktif / Bercuti / Tidak aktif / Berhenti), job scope dan jadual kerja. |
-| Tetapan (Pemilik) | **Tetapan**: nama syarikat, format masa, peraturan kelulusan, jabatan, jawatan, kategori tugasan, cawangan dan log audit. |
+| Urus pekerja | **Pekerja**: profil, jawatan, status (Aktif / Bercuti / Tidak aktif / Berhenti), job scope dan jadual kerja. |
+| Tetapan (Pemilik) | **Tetapan**: nama syarikat, format masa, peraturan tugasan, jawatan, kategori tugasan, cawangan dan log audit. |
 
 Mata tugasan diberi **hanya selepas diluluskan**, dengan formula `mata tugasan × (kualiti ÷ 5)`.
 
@@ -173,7 +172,7 @@ Semua jadual mempunyai `branch_id` atau dipautkan kepada pekerja, jadi multi-caw
 | `branches` | Cawangan (sedia untuk multi-branch) |
 | `departments`, `positions` | Jabatan & jawatan (boleh diubah oleh Pemilik) |
 | `staff` | Profil pekerja, peranan (`owner` / `supervisor` / `staff`), penyelia, status |
-| `staff_departments` | Pekerja ↔ jabatan (boleh lebih daripada satu, satu utama) |
+| `staff_departments` | Pekerja ↔ jabatan (struktur disimpan; pilihan jabatan & supervisor kini disembunyikan daripada skrin) |
 | `app_settings` | Tetapan sistem (nama syarikat, format masa, peraturan tugasan) |
 | `task_categories` | Kategori tugasan |
 | `task_templates` | Template & tugasan berulang (harian / mingguan / bulanan) |

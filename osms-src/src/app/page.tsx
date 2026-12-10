@@ -3,7 +3,7 @@
 import { Activity, AlertTriangle, ArrowRight, CheckCircle2, ClipboardList, Clock, Hourglass, Plus, Users } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
-import { BranchSelect, DepartmentSelect, PeriodSelect, StaffSelect, periodRange, useManagedStaff, type Period } from '@/components/filters';
+import { BranchSelect, PeriodSelect, StaffSelect, periodRange, useManagedStaff, type Period } from '@/components/filters';
 import { TaskRow, avatarUrl } from '@/components/task-bits';
 import { Avatar, Card, Empty, LinkButton, Loading, PageHeader, Progress, SectionTitle, StatTile } from '@/components/ui';
 import { useApp } from '@/lib/app';
@@ -24,7 +24,7 @@ function useGreeting() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Dashboard pemilik / supervisor                                       */
+/* Dashboard pemilik                                                  */
 /* ------------------------------------------------------------------ */
 
 interface Stats {
@@ -53,12 +53,11 @@ function computeStats(tasks: Task[]): Stats {
 }
 
 function ManagerDashboard() {
-  const { t, me, refs, staffName, refName, lang } = useApp();
+  const { t, me, staffName, lang } = useApp();
   const greeting = useGreeting();
   const [period, setPeriod] = useState<Period>('today');
   const [custom, setCustom] = useState({ from: klToday(), to: klToday() });
   const [staffId, setStaffId] = useState('');
-  const [deptId, setDeptId] = useState('');
   const [branchId, setBranchId] = useState('');
   const range = periodRange(period, custom);
   const managed = useManagedStaff();
@@ -75,34 +74,23 @@ function ManagerDashboard() {
     };
   }, [range.from, range.to]);
 
-  const deptMembers = useMemo(() => {
-    const m = new Map<string, Set<string>>();
-    for (const sd of refs.staffDepartments) {
-      if (!m.has(sd.department_id)) m.set(sd.department_id, new Set());
-      m.get(sd.department_id)!.add(sd.staff_id);
-    }
-    return m;
-  }, [refs.staffDepartments]);
-
   const staffInScope = useMemo(() => {
     return managed.filter(
       (s) =>
         s.role !== 'owner' &&
         (!staffId || s.id === staffId) &&
-        (!deptId || deptMembers.get(deptId)?.has(s.id)) &&
         (!branchId || s.branch_id === branchId),
     );
-  }, [managed, staffId, deptId, branchId, deptMembers]);
+  }, [managed, staffId, branchId]);
 
   const tasks = useMemo(() => {
     const all = data?.tasks || [];
     return all.filter(
       (x) =>
         (!staffId || x.assignee_id === staffId) &&
-        (!deptId || deptMembers.get(deptId)?.has(x.assignee_id)) &&
         (!branchId || x.branch_id === branchId),
     );
-  }, [data, staffId, deptId, branchId, deptMembers]);
+  }, [data, staffId, branchId]);
 
   const stats = computeStats(tasks);
   const productivity = pct(tasks.filter((x) => !x.excused && x.status === 'completed').length, stats.counted);
@@ -121,18 +109,6 @@ function ManagerDashboard() {
       .sort((a, b) => (b.rate ?? -1) - (a.rate ?? -1));
   }, [staffInScope, tasks]);
 
-  const perDept = useMemo(() => {
-    return refs.departments
-      .filter((d) => d.is_active)
-      .map((d) => {
-        const members = deptMembers.get(d.id) || new Set();
-        const mine = tasks.filter((x) => members.has(x.assignee_id));
-        const counted = mine.filter((x) => !x.excused);
-        return { d, total: mine.length, rate: pct(counted.filter((x) => x.status === 'completed').length, counted.length), late: mine.filter(isLate).length };
-      })
-      .filter((x) => x.total > 0);
-  }, [refs.departments, deptMembers, tasks]);
-
   const periodQS = `from=${range.from}&to=${range.to}`;
 
   return (
@@ -150,7 +126,6 @@ function ManagerDashboard() {
       <div className="flex flex-wrap gap-2">
         <PeriodSelect value={period} onChange={setPeriod} custom={custom} onCustom={setCustom} />
         <StaffSelect value={staffId} onChange={setStaffId} />
-        <DepartmentSelect value={deptId} onChange={setDeptId} />
         <BranchSelect value={branchId} onChange={setBranchId} />
       </div>
 
@@ -188,30 +163,6 @@ function ManagerDashboard() {
             </Card>
 
             <Card className="lg:col-span-2">
-              <SectionTitle>{t('dash.byDepartment')}</SectionTitle>
-              {perDept.length === 0 ? (
-                <p className="py-6 text-center text-sm text-neutral-500">{t('common.noData')}</p>
-              ) : (
-                <ul className="space-y-3">
-                  {perDept.map(({ d, total, rate, late }) => (
-                    <li key={d.id}>
-                      <div className="mb-1 flex items-center justify-between gap-2 text-sm">
-                        <span className="font-medium">{refName(d)}</span>
-                        <span className="text-neutral-500 tabular-nums">
-                          {rate === null ? '—' : `${rate}%`} · {total} {lang === 'ms' ? 'tugasan' : 'tasks'}
-                          {late > 0 && <span className="ml-1 text-red-600">· {late} {t('status.late').toLowerCase()}</span>}
-                        </span>
-                      </div>
-                      <Progress value={rate} tone={rate !== null && rate < 60 ? 'amber' : 'brand'} />
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Card>
-          </div>
-
-          <div className="grid gap-4 lg:grid-cols-5">
-            <Card className="lg:col-span-3">
               <SectionTitle>{t('dash.byStaff')}</SectionTitle>
               {perStaff.length === 0 ? (
                 <Empty title={t('staff.empty')} />
@@ -255,8 +206,10 @@ function ManagerDashboard() {
                 </div>
               )}
             </Card>
+          </div>
 
-            <Card className="lg:col-span-2">
+          <div>
+            <Card>
               <SectionTitle>{t('dash.recentActivity')}</SectionTitle>
               {!data?.events.length ? (
                 <p className="py-6 text-center text-sm text-neutral-500">{t('dash.noActivity')}</p>
@@ -281,6 +234,7 @@ function ManagerDashboard() {
                 </ul>
               )}
             </Card>
+
           </div>
         </>
       )}
