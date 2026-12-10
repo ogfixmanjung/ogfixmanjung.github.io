@@ -4,8 +4,8 @@ import { useState } from 'react';
 import { useApp } from '@/lib/app';
 import { must } from '@/lib/hooks';
 import { sb } from '@/lib/supabase';
-import type { EmploymentStatus, EmploymentType, Role, Staff } from '@/lib/types';
-import { Button, Card, Field, Input, Select, Textarea } from './ui';
+import { RESPONSIBILITIES, type EmploymentStatus, type EmploymentType, type Responsibility, type Role, type Staff } from '@/lib/types';
+import { Button, Card, Field, Input, Select, Textarea, cx } from './ui';
 
 interface Props {
   staff?: Staff;
@@ -38,6 +38,7 @@ export function StaffForm({ staff, onSaved, onCancel }: Props) {
     job_scope: staff?.job_scope || '',
     work_schedule: staff?.work_schedule || '',
     skill_level: staff?.skill_level ?? '',
+    responsibilities: (staff?.responsibilities || []) as Responsibility[],
   });
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
 
@@ -65,6 +66,7 @@ export function StaffForm({ staff, onSaved, onCancel }: Props) {
       job_scope: f.job_scope.trim() || null,
       work_schedule: f.work_schedule.trim() || null,
       skill_level: f.skill_level === '' ? null : Number(f.skill_level),
+      responsibilities: f.role === 'owner' ? [] : f.responsibilities,
     };
     if (f.employee_code.trim()) row.employee_code = f.employee_code.trim().toUpperCase();
     if (staff && staff.user_id) delete row.email; // email akaun berdaftar tidak ditukar dari sini
@@ -171,6 +173,28 @@ export function StaffForm({ staff, onSaved, onCancel }: Props) {
             ))}
           </Select>
         </Field>
+        {f.role !== 'owner' && (
+          <div className="sm:col-span-2">
+            <Field label={t('staff.responsibilities')} hint={t('staff.responsibilitiesHint')}>
+              <div className="flex flex-wrap gap-1.5">
+                {RESPONSIBILITIES.map((r) => {
+                  const on = f.responsibilities.includes(r);
+                  return (
+                    <button
+                      key={r}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => set('responsibilities', on ? f.responsibilities.filter((x) => x !== r) : [...f.responsibilities, r])}
+                      className={cx('rounded-full px-3 py-1.5 text-sm font-medium ring-1 transition', on ? 'bg-brand-700 text-white ring-brand-700' : 'ring-neutral-200 dark:ring-neutral-700')}
+                    >
+                      {t(`resp.${r}`)}
+                    </button>
+                  );
+                })}
+              </div>
+            </Field>
+          </div>
+        )}
       </Card>
 
       <Card className="space-y-4">

@@ -37,6 +37,7 @@ export default function TemplatesPage() {
 
   function scheduleText(tpl: TaskTemplate) {
     if (tpl.recurrence === 'none') return t('templates.oneOff');
+    if (tpl.recurrence === 'monthly' && tpl.anchor === 'payroll_cutoff') return `${t('recurrence.monthly')}: ${t('templates.afterCutoff')}`;
     if (tpl.recurrence === 'monthly') return `${t('recurrence.monthly')}: ${(tpl.recurrence_days.length ? tpl.recurrence_days : [1]).join(', ')}`;
     const days = tpl.recurrence === 'weekly' && !tpl.recurrence_days.length ? [1] : tpl.recurrence_days;
     const dayText = days.length === 0 || days.length === 7 ? t('templates.everyDay') : days.map((d) => t(`dow.${d}` as 'dow.0')).join(', ');

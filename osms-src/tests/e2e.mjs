@@ -44,6 +44,7 @@ async function step(name, fn) {
   }
 }
 
+const addDaysIso = (n) => new Date(Date.now() + 8 * 3600e3 + n * 864e5).toISOString().slice(0, 10);
 const shot = (page, name) => page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
 
 // ---------------------------------------------------------------------------
@@ -164,7 +165,19 @@ await step('pekerja mula, tanda checklist, muat naik bukti dan hantar', async ()
   // Cubaan hantar tanpa lengkap → mesej ralat
   await p.getByRole('button', { name: 'Hantar untuk semakan' }).click();
   await p.getByText('Lengkapkan semua item checklist sebelum menghantar.').waitFor();
-  for (const txt of ['Lap rak', 'Susun casing ikut jenama', 'Label harga']) await p.getByText(txt, { exact: true }).click();
+  for (const txt of ['Lap rak', 'Susun casing ikut jenama']) {
+    const g = p.getByRole('radiogroup', { name: txt });
+    await g.getByRole('radio', { name: 'Selesai' }).click();
+    await g.getByRole('radio', { name: 'Selesai', checked: true }).waitFor();
+  }
+  // N/A wajib sebab
+  await p.getByRole('radiogroup', { name: 'Label harga' }).getByRole('radio', { name: 'N/A' }).click();
+  const na = p.getByRole('dialog');
+  assert.equal(await na.getByRole('button', { name: 'Simpan' }).isDisabled(), true);
+  await na.getByRole('button', { name: 'Tiada kes hari ini' }).click();
+  await na.getByRole('button', { name: 'Simpan' }).click();
+  await p.getByRole('radiogroup', { name: 'Label harga' }).getByRole('radio', { name: 'N/A', checked: true }).waitFor();
+  await p.getByText('“Tiada kes hari ini”').waitFor();
   await p.getByRole('button', { name: 'Hantar untuk semakan' }).click();
   await p.getByText(/memerlukan bukti/).waitFor();
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
@@ -219,8 +232,8 @@ await step('pekerja nampak tugasan selesai & mata bulan ini', async () => {
   const p = staff.page;
   await p.goto(`${BASE}/`);
   await p.getByText('Mata bulan ini').waitFor();
-  const tile = p.locator('div', { hasText: /^Mata bulan ini/ }).first();
-  await tile.getByText('16').waitFor();
+  await p.getByRole('link', { name: /Mata bulan ini\s*16/ }).waitFor();
+  await p.getByText('2/2 selesai').first().waitFor(); // item N/A tidak dikira
 });
 
 console.log('Template & tugasan berulang');
@@ -245,6 +258,129 @@ await step('tugasan berulang dijana untuk pekerja dipilih', async () => {
   await p.goto(`${BASE}/tasks/`);
   await p.getByRole('tab', { name: 'Hari ini' }).click();
   await p.getByText('Semak & cas alat repair').waitFor();
+});
+
+
+console.log('Modul operasi (roster, supplier, payroll, KPI)');
+await step('pemilik beri tanggungjawab Roster/Supplier/Payroll kepada staff & tanda hari off', async () => {
+  const p = owner.page;
+  await p.goto(`${BASE}/staff/`);
+  await p.getByText('Staff Ujian').first().click();
+  await p.waitForURL(/\/staff\/view\/\?id=/);
+  await p.getByRole('button', { name: 'Tanda hari off' }).click();
+  const d = p.getByRole('dialog');
+  await d.getByLabel('Dari').fill(addDaysIso(3));
+  await d.getByLabel('Jenis').selectOption('annual');
+  await d.getByRole('button', { name: 'Simpan' }).click();
+  await p.getByText('Cuti tahunan').first().waitFor();
+  await p.getByRole('button', { name: 'Ubah' }).click();
+  for (const r of ['Roster', 'Supplier', 'Payroll (sulit)']) await p.getByRole('button', { name: r, exact: true }).click();
+  await p.getByRole('button', { name: 'Simpan' }).click();
+  await p.getByText('Payroll (sulit)').first().waitFor();
+  await shot(p, '15-staff-responsibilities');
+});
+await step('staff sediakan roster minggu depan dan hantar → Menunggu Kelulusan', async () => {
+  const p = staff.page;
+  await p.goto(`${BASE}/`);
+  await p.goto(`${BASE}/roster/`);
+  await p.getByRole('button', { name: 'Roster baharu' }).click();
+  await p.getByRole('dialog').getByRole('button', { name: 'Teruskan' }).click();
+  await p.getByRole('button', { name: 'Cipta roster' }).click();
+  await p.waitForURL(/\/roster\/edit\/\?id=/);
+  await p.getByRole('button', { name: /^Staff Ujian / }).first().click();
+  await p.getByRole('dialog').getByRole('button', { name: 'Simpan' }).click();
+  await p.getByText('12:00–21:00').first().waitFor();
+  await shot(p, '16-roster-edit');
+  await p.getByRole('button', { name: 'Hantar untuk kelulusan' }).click();
+  await p.getByText('Roster dihantar kepada pemilik.').waitFor();
+  await p.getByText('Menunggu Kelulusan').first().waitFor();
+});
+await step('pemilik luluskan roster; staff edarkan', async () => {
+  const p = owner.page;
+  await p.goto(`${BASE}/`);
+  await p.getByText('Menunggu tindakan anda').waitFor();
+  await p.goto(`${BASE}/roster/`);
+  await p.getByText('Menunggu Kelulusan').first().click();
+  await p.getByRole('button', { name: 'Luluskan' }).click();
+  await p.getByText('Diluluskan').first().waitFor();
+  const s = staff.page;
+  await s.reload();
+  await s.getByRole('button', { name: 'Edarkan kepada pekerja' }).click();
+  await s.getByText('Diedarkan').first().waitFor();
+});
+await step('supplier: return tidak boleh Selesai terus; penyata & laporan dihantar', async () => {
+  const p = staff.page;
+  await p.goto(`${BASE}/suppliers/?tab=list`);
+  await p.getByRole('button', { name: 'Supplier baharu' }).click();
+  await p.getByRole('dialog').getByLabel(/Nama supplier/).fill('Supplier Ujian');
+  await p.getByRole('dialog').getByRole('button', { name: 'Simpan' }).click();
+  await p.getByText('Supplier Ujian').waitFor();
+  await p.getByRole('tab', { name: 'Return' }).click();
+  await p.getByRole('button', { name: 'Return baharu' }).click();
+  let d = p.getByRole('dialog');
+  await d.getByLabel(/Produk/).fill('Casing iPhone 15 retak');
+  await d.getByRole('button', { name: 'Simpan' }).click();
+  await p.getByText('Casing iPhone 15 retak').click();
+  d = p.getByRole('dialog');
+  const opts = await d.getByLabel('Status').locator('option').allTextContents();
+  assert.deepEqual(opts, ['Belum Diproses', 'Menunggu Supplier'], 'tidak boleh lompat ke Selesai');
+  await d.getByLabel('Status').selectOption('menunggu_supplier');
+  await d.getByRole('button', { name: 'Simpan' }).click();
+  await p.getByText('Menunggu Supplier: 1').waitFor();
+  await p.getByRole('tab', { name: 'Penyata' }).click();
+  await p.getByRole('button', { name: 'Penyata baharu' }).click();
+  await p.getByRole('dialog').getByRole('button', { name: 'Simpan' }).click();
+  await p.getByRole('button', { name: 'Tambah invois' }).click();
+  d = p.getByRole('dialog');
+  await d.getByLabel(/No. invois/).fill('INV-001');
+  await d.getByLabel(/^Jumlah/).fill('500');
+  await d.getByLabel(/^Dibayar/).fill('200');
+  await d.getByText('RM 300.00').waitFor();
+  await d.getByRole('button', { name: 'Simpan' }).click();
+  await p.getByText('INV-001').waitFor();
+  await shot(p, '17-supplier-statement');
+  await p.getByRole('button', { name: 'Hantar laporan kepada pemilik' }).click();
+  await p.getByText('Laporan dihantar kepada pemilik.').waitFor();
+  await p.getByText(/dikunci/).first().waitFor();
+});
+await step('payroll: tiada cut-off → disekat; pemilik tetapkan; draf tidak lengkap tidak boleh dihantar', async () => {
+  const p = staff.page;
+  await p.goto(`${BASE}/payroll/`);
+  await p.getByText('Tarikh cut-off payroll belum ditetapkan.').waitFor();
+  const o = owner.page;
+  await o.goto(`${BASE}/settings/?tab=payroll`);
+  await o.getByLabel('Hari cut-off payroll').selectOption('0');
+  await o.getByRole('button', { name: 'Simpan' }).click();
+  await o.getByText('Berjaya disimpan').first().waitFor();
+  await p.reload();
+  await p.getByRole('button', { name: 'Cipta draf' }).click();
+  await p.waitForURL(/\/payroll\/run\/\?id=/);
+  await p.getByText(/pekerja masih mempunyai maklumat yang belum lengkap/).waitFor();
+  await p.getByRole('cell', { name: /Staff Ujian/ }).waitFor();
+  await shot(p, '18-payroll-draft');
+  await p.getByRole('button', { name: 'Hantar kepada pemilik' }).click();
+  await p.getByText(/Maklumat payroll belum lengkap\. Lengkapkan/).waitFor();
+});
+await step('pekerja tanpa akses payroll tidak nampak menu Payroll', async () => {
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  await page.goto(`${BASE}/login/`);
+  await page.getByLabel('Email').fill(newStaffEmail);
+  await page.getByLabel('Kata laluan').fill('baharu12345');
+  await page.getByRole('button', { name: 'Log Masuk' }).click();
+  await page.waitForURL(`${BASE}/`);
+  await page.getByText('Apa perlu dibuat hari ini').waitFor();
+  assert.equal(await page.getByRole('link', { name: 'Payroll' }).count(), 0);
+  await page.goto(`${BASE}/payroll/`);
+  await page.getByText('Anda tidak mempunyai kebenaran').waitFor();
+  await ctx.close();
+});
+await step('KPI staff dikira daripada data sebenar', async () => {
+  const p = staff.page;
+  await p.goto(`${BASE}/kpi/`);
+  await p.getByText('Pematuhan checklist').waitFor();
+  await p.getByText('Roster siap sebelum Sabtu 6 PTG').waitFor();
+  await shot(p, '19-kpi');
 });
 
 console.log('Lain-lain');

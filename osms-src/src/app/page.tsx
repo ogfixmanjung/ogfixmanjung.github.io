@@ -1,13 +1,15 @@
 'use client';
 
-import { Activity, AlertTriangle, ArrowRight, CheckCircle2, ClipboardList, Clock, Hourglass, Plus, Users } from 'lucide-react';
+import { Activity, AlertTriangle, CheckCircle2, ClipboardList, Clock, Hourglass, Plus, Users } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { BranchSelect, PeriodSelect, StaffSelect, periodRange, useManagedStaff, type Period } from '@/components/filters';
-import { TaskRow, avatarUrl } from '@/components/task-bits';
+import { OwnerApprovals } from '@/components/OwnerApprovals';
+import { StaffDashboard } from '@/components/StaffDashboard';
+import { avatarUrl } from '@/components/task-bits';
 import { Avatar, Card, Empty, LinkButton, Loading, PageHeader, Progress, SectionTitle, StatTile } from '@/components/ui';
 import { useApp } from '@/lib/app';
-import { endOfMonth, fmtDate, fmtRelative, isLate, isOpen, klToday, pct, PRIORITY_ORDER, startOfMonth } from '@/lib/format';
+import { fmtDate, fmtRelative, isLate, isOpen, klToday, pct } from '@/lib/format';
 import { must, useAsync } from '@/lib/hooks';
 import { sb } from '@/lib/supabase';
 import type { Task, TaskEvent } from '@/lib/types';
@@ -53,7 +55,7 @@ function computeStats(tasks: Task[]): Stats {
 }
 
 function ManagerDashboard() {
-  const { t, me, staffName, lang } = useApp();
+  const { t, me, staffName, lang, isOwner } = useApp();
   const greeting = useGreeting();
   const [period, setPeriod] = useState<Period>('today');
   const [custom, setCustom] = useState({ from: klToday(), to: klToday() });
@@ -144,6 +146,8 @@ function ManagerDashboard() {
             <StatTile label={t('dash.pendingReview')} value={stats.pending} tone={stats.pending ? 'amber' : undefined} icon={<Hourglass className="size-4" />} href="/approvals/" />
           </div>
 
+          {isOwner && <OwnerApprovals />}
+
           <div className="grid gap-4 lg:grid-cols-3">
             <Card className="lg:col-span-1">
               <SectionTitle>{t('dash.productivity')}</SectionTitle>
@@ -158,7 +162,9 @@ function ManagerDashboard() {
               </div>
               <div className="mt-2 flex items-center justify-between text-sm">
                 <span className="text-neutral-500">KPI</span>
-                <span className="font-medium text-neutral-400">{t('common.notEvaluated')}</span>
+                <Link href={staffId ? `/kpi/?staff=${staffId}` : '/kpi/'} className="font-medium text-brand-700 dark:text-brand-300">
+                  {t('kpi.open')} →
+                </Link>
               </div>
             </Card>
 
@@ -245,135 +251,3 @@ function ManagerDashboard() {
 /* ------------------------------------------------------------------ */
 /* Dashboard pekerja                                                    */
 /* ------------------------------------------------------------------ */
-
-function StaffDashboard() {
-  const { t, me, lang } = useApp();
-  const greeting = useGreeting();
-  const today = klToday();
-
-  const { data, loading } = useAsync(async () => {
-    const c = sb();
-    const monthStart = startOfMonth(today);
-    const [todayTasks, overdue, month, feedback] = await Promise.all([
-      c.from('tasks').select('*').eq('assignee_id', me!.id).eq('assigned_date', today),
-      c.from('tasks').select('*').eq('assignee_id', me!.id).lt('assigned_date', today).in('status', ['not_started', 'in_progress', 'needs_revision', 'on_hold']).order('assigned_date'),
-      c.from('tasks').select('status, points_awarded, excused').eq('assignee_id', me!.id).gte('assigned_date', monthStart).lte('assigned_date', endOfMonth(today)),
-      c.from('tasks').select('id, title, admin_note, reviewed_at, status, reviewed_by').eq('assignee_id', me!.id).not('admin_note', 'is', null).order('reviewed_at', { ascending: false, nullsFirst: false }).limit(5),
-    ]);
-    return {
-      today: must(todayTasks) as Task[],
-      overdue: must(overdue) as Task[],
-      month: must(month) as Pick<Task, 'status' | 'points_awarded' | 'excused'>[],
-      feedback: must(feedback) as Pick<Task, 'id' | 'title' | 'admin_note' | 'reviewed_at' | 'status' | 'reviewed_by'>[],
-    };
-  }, [me?.id, today]);
-
-  const todayTasks = useMemo(
-    () =>
-      [...(data?.today || [])].sort(
-        (a, b) =>
-          Number(!isOpen(a)) - Number(!isOpen(b)) ||
-          PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] ||
-          (a.due_at || '9').localeCompare(b.due_at || '9'),
-      ),
-    [data],
-  );
-  const counted = todayTasks.filter((x) => !x.excused);
-  const doneToday = counted.filter((x) => x.status === 'completed' || x.status === 'pending_review').length;
-  const completion = pct(doneToday, counted.length);
-  const points = (data?.month || []).reduce((s, x) => s + (x.status === 'completed' ? x.points_awarded || 0 : 0), 0);
-  const waiting = todayTasks.filter((x) => x.status === 'pending_review').length + (data?.overdue || []).filter((x) => x.status === 'pending_review').length;
-  const open = todayTasks.filter(isOpen).length + (data?.overdue.length || 0);
-
-  return (
-    <div className="space-y-6">
-      <PageHeader
-        title={`${greeting}, ${me?.display_name || me?.full_name.split(' ')[0]}`}
-        subtitle={`${t('dash.staffTitle')} · ${fmtDate(today)}`}
-      />
-      {me?.work_schedule && (
-        <p className="-mt-3 flex items-center gap-2 text-sm text-neutral-600 dark:text-neutral-400">
-          <Clock className="size-4" /> {t('dash.workHours')}: {me.work_schedule}
-        </p>
-      )}
-
-      {loading && !data ? (
-        <Loading />
-      ) : (
-        <>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <StatTile label={t('dash.myToday')} value={todayTasks.length} />
-            <StatTile label={t('dash.myOpen')} value={open} tone={open ? 'amber' : undefined} />
-            <StatTile label={t('dash.myWaiting')} value={waiting} />
-            <StatTile label={t('dash.myPoints')} value={points} tone="brand" sub={`KPI: ${t('common.notEvaluated')}`} />
-          </div>
-
-          <Card>
-            <div className="flex items-center justify-between gap-2 text-sm">
-              <span className="font-medium">{t('dash.myCompletion')}</span>
-              <span className="font-semibold tabular-nums">{completion === null ? '—' : `${completion}%`}</span>
-            </div>
-            <Progress value={completion} className="mt-2" />
-          </Card>
-
-          {(data?.overdue.length || 0) > 0 && (
-            <section>
-              <SectionTitle>
-                <span className="flex items-center gap-2 text-red-600">
-                  <AlertTriangle className="size-4" /> {t('dash.overdue')}
-                </span>
-              </SectionTitle>
-              <div className="space-y-2">
-                {data!.overdue.map((x) => (
-                  <TaskRow key={x.id} task={x} />
-                ))}
-              </div>
-            </section>
-          )}
-
-          <section>
-            <SectionTitle
-              action={
-                <Link href="/tasks/" className="flex items-center gap-1 text-sm font-medium text-brand-700 dark:text-brand-300">
-                  {t('common.viewAll')} <ArrowRight className="size-4" />
-                </Link>
-              }
-            >
-              {t('dash.myToday')} · {t('tasks.byPriority').toLowerCase()}
-            </SectionTitle>
-            {todayTasks.length === 0 ? (
-              <Card>
-                <Empty icon={<CheckCircle2 className="size-10" />} title={t('dash.nothingToday')} />
-              </Card>
-            ) : (
-              <div className="space-y-2">
-                {todayTasks.map((x) => (
-                  <TaskRow key={x.id} task={x} />
-                ))}
-              </div>
-            )}
-          </section>
-
-          <Card>
-            <SectionTitle>{t('dash.feedback')}</SectionTitle>
-            {!data?.feedback.length ? (
-              <p className="text-sm text-neutral-500">{t('dash.noFeedback')}</p>
-            ) : (
-              <ul className="divide-y divide-neutral-100 dark:divide-neutral-800">
-                {data.feedback.map((f) => (
-                  <li key={f.id} className="py-2.5">
-                    <Link href={`/tasks/view/?id=${f.id}`} className="text-sm font-medium hover:underline">
-                      {f.title}
-                    </Link>
-                    <p className="text-sm text-neutral-600 dark:text-neutral-400">“{f.admin_note}”</p>
-                    {f.reviewed_at && <p className="text-xs text-neutral-400">{fmtRelative(f.reviewed_at, lang)}</p>}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
-        </>
-      )}
-    </div>
-  );
-}

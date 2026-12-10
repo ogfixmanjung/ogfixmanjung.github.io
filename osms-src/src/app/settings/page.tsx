@@ -2,18 +2,23 @@
 
 import { Pencil, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Badge, Button, Card, Field, Input, Loading, Modal, PageHeader, SectionTitle, Segmented, Select, Toggle } from '@/components/ui';
+import { Badge, Button, Card, Empty, Field, Input, Loading, Modal, PageHeader, SectionTitle, Segmented, Select, Textarea, Toggle } from '@/components/ui';
 import { useApp } from '@/lib/app';
 import { fmtDateTime } from '@/lib/format';
 import { must, useAsync } from '@/lib/hooks';
 import { sb } from '@/lib/supabase';
-import type { Branch, RefItem, Settings } from '@/lib/types';
+import { StaffPicker } from '@/components/form-bits';
+import type { Branch, IdleTask, RefItem, Settings } from '@/lib/types';
 
-type Tab = 'general' | 'positions' | 'categories' | 'branches' | 'audit';
+type Tab = 'general' | 'payroll' | 'idle' | 'positions' | 'categories' | 'branches' | 'audit';
 
 export default function SettingsPage() {
   const { t, isOwner } = useApp();
   const [tab, setTab] = useState<Tab>('general');
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get('tab');
+    if (q === 'payroll' || q === 'idle') setTab(q);
+  }, []);
   if (!isOwner) return <p className="text-sm text-neutral-500">{t('error.forbidden')}</p>;
   return (
     <div className="space-y-5">
@@ -24,6 +29,8 @@ export default function SettingsPage() {
         className="max-w-full"
         options={[
           { value: 'general', label: t('settings.company') },
+          { value: 'payroll', label: t('nav.payroll') },
+          { value: 'idle', label: t('idle.title') },
           { value: 'positions', label: t('settings.positions') },
           { value: 'categories', label: t('settings.categories') },
           { value: 'branches', label: t('settings.branches') },
@@ -31,6 +38,8 @@ export default function SettingsPage() {
         ]}
       />
       {tab === 'general' && <General />}
+      {tab === 'payroll' && <PayrollSettings />}
+      {tab === 'idle' && <IdleTasks />}
       {tab === 'positions' && <RefList table="positions" />}
       {tab === 'categories' && <RefList table="task_categories" withColor />}
       {tab === 'branches' && <Branches />}
@@ -350,5 +359,159 @@ function Audit() {
         </table>
       </div>
     </Card>
+  );
+}
+
+function PayrollSettings() {
+  const { t, settings, toast, toastError, loadSettings } = useApp();
+  const [day, setDay] = useState<string>(settings.payroll?.cutoff_day == null ? '' : String(settings.payroll.cutoff_day));
+  const [submitDays, setSubmitDays] = useState(String(settings.payroll?.submit_days ?? 3));
+  const [busy, setBusy] = useState(false);
+
+  async function save() {
+    setBusy(true);
+    try {
+      const d = day === '' ? null : Math.min(31, Math.max(0, Math.round(Number(day))));
+      const sd = Math.min(15, Math.max(0, Math.round(Number(submitDays) || 0)));
+      must(await sb().from('app_settings').upsert({ key: 'payroll', value: { cutoff_day: d, submit_days: sd } }).select('key'));
+      await loadSettings();
+      toast(t('common.saved'));
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card className="max-w-2xl space-y-4">
+      <SectionTitle>{t('nav.payroll')}</SectionTitle>
+      <Field label={t('settings.cutoffDay')} hint={t('settings.cutoffDayHint')} htmlFor="cod">
+        <Select id="cod" value={day} onChange={(e) => setDay(e.target.value)} className="w-auto">
+          <option value="">{t('settings.notSet')}</option>
+          <option value="0">{t('payroll.lastDay')}</option>
+          {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
+            <option key={d} value={d}>
+              {d}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <Field label={t('settings.submitDays')} hint={t('settings.submitDaysHint')} htmlFor="sdd">
+        <Input id="sdd" type="number" min={0} max={15} value={submitDays} onChange={(e) => setSubmitDays(e.target.value)} className="w-28" />
+      </Field>
+      <p className="text-xs text-neutral-500">{t('settings.payrollNote')}</p>
+      <div className="flex justify-end">
+        <Button onClick={save} loading={busy}>
+          {t('common.save')}
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+function IdleTasks() {
+  const { t, staffName, toastError } = useApp();
+  const [edit, setEdit] = useState<IdleTask | 'new' | null>(null);
+  const [form, setForm] = useState({ title: '', description: '', assignee_ids: [] as string[], sort_order: 0, is_active: true });
+  const [busy, setBusy] = useState(false);
+  const { data, loading, reload } = useAsync(async () => (must(await sb().from('idle_tasks').select('*').order('sort_order').order('title')) as IdleTask[]) || [], []);
+
+  function open(x: IdleTask | 'new') {
+    setEdit(x);
+    setForm(
+      x === 'new'
+        ? { title: '', description: '', assignee_ids: [], sort_order: (data?.length || 0) + 1, is_active: true }
+        : { title: x.title, description: x.description || '', assignee_ids: x.assignee_ids, sort_order: x.sort_order, is_active: x.is_active },
+    );
+  }
+
+  async function save() {
+    setBusy(true);
+    try {
+      const row = { title: form.title.trim(), description: form.description.trim() || null, assignee_ids: form.assignee_ids, sort_order: form.sort_order, is_active: form.is_active };
+      if (edit === 'new') must(await sb().from('idle_tasks').insert(row).select('id'));
+      else if (edit) must(await sb().from('idle_tasks').update(row).eq('id', edit.id).select('id'));
+      setEdit(null);
+      reload();
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    if (!edit || edit === 'new' || !confirm(t('common.confirmDelete'))) return;
+    try {
+      must(await sb().from('idle_tasks').delete().eq('id', edit.id).select('id'));
+      setEdit(null);
+      reload();
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  if (loading && !data) return <Loading />;
+  return (
+    <div className="max-w-2xl space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm text-neutral-500">{t('idle.settingsHint')}</p>
+        <Button icon={<Plus className="size-4" />} onClick={() => open('new')}>
+          {t('common.add')}
+        </Button>
+      </div>
+      {!data?.length ? (
+        <Card>
+          <Empty title={t('idle.empty')} />
+        </Card>
+      ) : (
+        <Card className="divide-y divide-neutral-100 p-0 sm:p-0 dark:divide-neutral-800">
+          {data.map((x) => (
+            <button key={x.id} type="button" onClick={() => open(x)} className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left hover:bg-neutral-50 dark:hover:bg-neutral-800/50">
+              <div>
+                <p className="font-medium">{x.title}</p>
+                <p className="text-xs text-neutral-500">{x.assignee_ids.length ? x.assignee_ids.map(staffName).join(', ') : t('idle.everyone')}</p>
+              </div>
+              {!x.is_active && <Badge>{t('common.inactive')}</Badge>}
+            </button>
+          ))}
+        </Card>
+      )}
+      <Modal
+        open={!!edit}
+        onClose={() => setEdit(null)}
+        title={edit === 'new' ? t('common.add') : t('common.edit')}
+        footer={
+          <>
+            {edit && edit !== 'new' && (
+              <Button variant="ghost" onClick={remove}>
+                {t('common.delete')}
+              </Button>
+            )}
+            <Button variant="secondary" onClick={() => setEdit(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button onClick={save} loading={busy} disabled={form.title.trim().length < 2}>
+              {t('common.save')}
+            </Button>
+          </>
+        }
+      >
+        <Field label={t('taskForm.title')} required htmlFor="it">
+          <Input id="it" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} maxLength={160} />
+        </Field>
+        <Field label={`${t('taskForm.description')} (${t('common.optional')})`} htmlFor="id">
+          <Textarea id="id" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="min-h-16" />
+        </Field>
+        <Field label={t('idle.assignees')} hint={t('idle.assigneesHint')}>
+          <StaffPicker value={form.assignee_ids} onChange={(v) => setForm({ ...form, assignee_ids: v })} />
+        </Field>
+        <Field label={t('settings.sortOrder')} htmlFor="iso">
+          <Input id="iso" type="number" value={form.sort_order} onChange={(e) => setForm({ ...form, sort_order: Number(e.target.value) })} className="w-28" />
+        </Field>
+        <Toggle checked={form.is_active} onChange={(v) => setForm({ ...form, is_active: v })} label={t('common.active')} />
+      </Modal>
+    </div>
   );
 }

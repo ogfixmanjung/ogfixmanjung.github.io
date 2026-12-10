@@ -1,11 +1,12 @@
 'use client';
 
-import { Bell, CheckCheck, ClipboardList, LayoutDashboard, LogOut, Menu, Moon, Repeat, Settings, Sun, User, Users, X } from 'lucide-react';
+import { Bell, CalendarDays, CheckCheck, ClipboardList, Gauge, LayoutDashboard, ListChecks, LogOut, Menu, Moon, Repeat, Settings, Sun, Truck, User, Users, Wallet, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useApp } from '@/lib/app';
 import type { MessageKey } from '@/lib/messages';
+import type { Responsibility } from '@/lib/types';
 import { avatarUrl } from './task-bits';
 import { Avatar, Button, Card, Loading, cx } from './ui';
 
@@ -15,14 +16,19 @@ interface NavItem {
   href: string;
   key: MessageKey;
   icon: typeof LayoutDashboard;
-  show: 'all' | 'manager' | 'owner';
+  show: 'all' | 'manager' | 'owner' | Responsibility;
   mobile?: boolean;
 }
 
 const NAV: NavItem[] = [
   { href: '/', key: 'nav.dashboard', icon: LayoutDashboard, show: 'all', mobile: true },
   { href: '/tasks/', key: 'nav.tasks', icon: ClipboardList, show: 'all', mobile: true },
+  { href: '/followups/', key: 'nav.followups', icon: ListChecks, show: 'all' },
   { href: '/approvals/', key: 'nav.approvals', icon: CheckCheck, show: 'manager', mobile: true },
+  { href: '/roster/', key: 'nav.roster', icon: CalendarDays, show: 'all' },
+  { href: '/suppliers/', key: 'nav.suppliers', icon: Truck, show: 'supplier' },
+  { href: '/payroll/', key: 'nav.payroll', icon: Wallet, show: 'payroll' },
+  { href: '/kpi/', key: 'nav.kpi', icon: Gauge, show: 'all' },
   { href: '/templates/', key: 'nav.templates', icon: Repeat, show: 'manager' },
   { href: '/staff/', key: 'nav.staff', icon: Users, show: 'manager' },
   { href: '/notifications/', key: 'nav.notifications', icon: Bell, show: 'all', mobile: true },
@@ -111,10 +117,16 @@ export function AuthFrame({ children }: { children: ReactNode }) {
 }
 
 function AppLayout({ children }: { children: ReactNode }) {
-  const { me, t, isManager, isOwner, unread, signOut, theme, setTheme, settings } = useApp();
+  const { me, t, isManager, isOwner, hasResp, unread, signOut, theme, setTheme, settings } = useApp();
   const pathname = norm(usePathname() || '/');
   const [open, setOpen] = useState(false);
-  const items = NAV.filter((n) => n.show === 'all' || (n.show === 'manager' && isManager) || (n.show === 'owner' && isOwner));
+  const items = NAV.filter(
+    (n) =>
+      n.show === 'all' ||
+      (n.show === 'manager' && isManager) ||
+      (n.show === 'owner' && isOwner) ||
+      ((n.show === 'roster' || n.show === 'supplier' || n.show === 'payroll' || n.show === 'frontdesk') && hasResp(n.show)),
+  );
   const active = (href: string) => (href === '/' ? pathname === '/' : pathname.startsWith(href));
   const labelFor = (n: NavItem) => (n.href === '/tasks/' && !isManager ? t('nav.myTasks') : t(n.key));
 
