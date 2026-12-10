@@ -1,11 +1,12 @@
 'use client';
 
-import { ArrowLeft, Camera, Check, FileText, Pause, Pencil, Play, Send, ShieldOff, Star, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Camera, Check, FileText, MessageSquare, Pause, Pencil, Play, Send, ShieldOff, Star, Trash2, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
+import { TaskChecklist } from '@/components/task-checklist';
 import { PriorityBadge, StatusBadge, avatarUrl } from '@/components/task-bits';
-import { Avatar, Badge, Button, Card, Empty, Field, Loading, Modal, Progress, SectionTitle, Textarea, cx } from '@/components/ui';
+import { Avatar, Badge, Button, Card, Empty, Field, Loading, Modal, SectionTitle, Textarea, cx } from '@/components/ui';
 import { useApp } from '@/lib/app';
 import { fmtDate, fmtDateTime, fmtDuration, isLate, liveTimeSpent } from '@/lib/format';
 import { must, useAsync } from '@/lib/hooks';
@@ -31,7 +32,6 @@ function TaskView() {
   const router = useRouter();
   const id = useSearchParams().get('id') || '';
   const [busy, setBusy] = useState<string | null>(null);
-  const [doneIds, setDoneIds] = useState<string[]>([]);
   const [note, setNote] = useState('');
   const [dirty, setDirty] = useState(false);
   const [holdOpen, setHoldOpen] = useState(false);
@@ -41,6 +41,7 @@ function TaskView() {
   const [reviewNote, setReviewNote] = useState('');
   const [excuseOpen, setExcuseOpen] = useState(false);
   const [excuseReason, setExcuseReason] = useState('');
+  const [comment, setComment] = useState('');
   const [, tick] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -66,7 +67,6 @@ function TaskView() {
 
   useEffect(() => {
     if (!task) return;
-    setDoneIds(task.checklist.filter((c) => c.done).map((c) => c.id));
     setNote(task.staff_note || '');
     setDirty(false);
   }, [task]);
@@ -90,13 +90,13 @@ function TaskView() {
   const mine = task.assignee_id === me?.id;
   const canWork = mine && ['not_started', 'in_progress', 'needs_revision', 'on_hold'].includes(task.status);
   const canCheck = mine && ['in_progress', 'needs_revision'].includes(task.status);
+  const canItems = mine && ['not_started', 'in_progress', 'needs_revision'].includes(task.status);
+  const canReviseDone = isOwner && !mine && task.status === 'completed' && !task.requires_review;
   const directory = refs.directory.find((d) => d.id === task.assignee_id);
   const isSupervisorOf = directory?.supervisor_id === me?.id;
   const canReview = task.status === 'pending_review' && !mine && (isOwner || (me?.role === 'supervisor' && isSupervisorOf && settings.tasks.supervisor_can_approve));
   const canManage = !mine ? isOwner || (me?.role === 'supervisor' && isSupervisorOf) : isOwner;
   const canExcuse = !mine && (isOwner || (me?.role === 'supervisor' && isSupervisorOf && settings.tasks.supervisor_can_approve));
-  const totalItems = task.checklist.length;
-  const doneCount = doneIds.length;
   const category = refs.categories.find((c) => c.id === task.category_id);
 
   async function rpc(name: string, args: Record<string, unknown>, okMsg: string) {
@@ -120,7 +120,7 @@ function TaskView() {
     if (!dirty) return true;
     setBusy('save');
     try {
-      const res = must(await sb().rpc('task_save_progress', { p_task: task!.id, p_done_ids: doneIds, p_staff_note: note })) as Task;
+      const res = must(await sb().rpc('task_save_progress', { p_task: task!.id, p_done_ids: null, p_staff_note: note })) as Task;
       setData((d) => (d ? { ...d, task: res } : d));
       setDirty(false);
       if (!silent) toast(t('common.saved'));
@@ -284,46 +284,7 @@ function TaskView() {
         </Button>
       )}
 
-      {totalItems > 0 && (
-        <Card>
-          <SectionTitle action={<span className="text-sm text-neutral-500 tabular-nums">{t('task.checklistProgress', { done: doneCount, total: totalItems })}</span>}>
-            {t('tasks.checklist')}
-          </SectionTitle>
-          <Progress value={(doneCount / totalItems) * 100} className="mb-3" />
-          <ul className="space-y-1">
-            {task.checklist.map((item) => {
-              const on = doneIds.includes(item.id);
-              return (
-                <li key={item.id}>
-                  <label className={cx('flex items-start gap-3 rounded-xl px-2 py-2.5', canCheck ? 'cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800' : 'cursor-default')}>
-                    <input
-                      type="checkbox"
-                      className="peer sr-only"
-                      checked={on}
-                      disabled={!canCheck}
-                      onChange={() => {
-                        setDoneIds((x) => (on ? x.filter((y) => y !== item.id) : [...x, item.id]));
-                        setDirty(true);
-                      }}
-                    />
-                    <span
-                      className={cx(
-                        'mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-lg ring-1 transition peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500',
-                        on ? 'bg-brand-600 text-white ring-brand-600' : 'ring-neutral-300 dark:ring-neutral-600',
-                      )}
-                      aria-hidden
-                    >
-                      {on && <Check className="size-4" />}
-                    </span>
-                    <span className={cx('text-[15px]', on && 'text-neutral-400 line-through')}>{item.text}</span>
-                  </label>
-                </li>
-              );
-            })}
-          </ul>
-          {!canCheck && mine && task.status === 'not_started' && <p className="mt-2 text-xs text-neutral-500">{t('task.steps')}</p>}
-        </Card>
-      )}
+      <TaskChecklist task={task} editable={canItems} onChange={(res) => setData((d) => (d ? { ...d, task: res } : d))} />
 
       <Card>
         <SectionTitle
@@ -427,6 +388,44 @@ function TaskView() {
         </button>
       )}
 
+      {canReviseDone && (
+        <Button variant="secondary" onClick={() => setReviewOpen('revise')} icon={<Pencil className="size-4" />}>
+          {t('task.requestRevision')}
+        </Button>
+      )}
+
+      {(mine || canManage) && (
+        <Card className="space-y-2">
+          <Field label={t('task.comment')} htmlFor="cm">
+            <Textarea id="cm" value={comment} onChange={(e) => setComment(e.target.value)} className="min-h-16" placeholder={t('task.commentPlaceholder')} />
+          </Field>
+          <div className="flex justify-end">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!comment.trim()}
+              loading={busy === 'comment'}
+              icon={<MessageSquare className="size-4" />}
+              onClick={async () => {
+                setBusy('comment');
+                try {
+                  must(await sb().rpc('task_comment', { p_task: task.id, p_text: comment }));
+                  setComment('');
+                  toast(t('task.commentSent'));
+                  reload();
+                } catch (e) {
+                  toastError(e);
+                } finally {
+                  setBusy(null);
+                }
+              }}
+            >
+              {t('task.sendComment')}
+            </Button>
+          </div>
+        </Card>
+      )}
+
       <Card>
         <SectionTitle>{t('task.history')}</SectionTitle>
         <ol className="relative space-y-3 border-l border-neutral-200 pl-4 dark:border-neutral-800">
@@ -435,7 +434,7 @@ function TaskView() {
               <span className="absolute -left-[5px] mt-1.5 size-2.5 rounded-full bg-brand-600" aria-hidden />
               <p>
                 <span className="font-medium">{staffName(ev.actor_id)}</span> —{' '}
-                {ev.action === 'status' && ev.to_status ? t(`status.${ev.to_status}`) : t(`task.event.${ev.action}` as 'task.event.created')}
+                {ev.action === 'status' && ev.to_status ? t(`status.${ev.to_status}`) : t(`task.event.${ev.action}` as 'task.event.created') !== `task.event.${ev.action}` ? t(`task.event.${ev.action}` as 'task.event.created') : ev.action}
               </p>
               {ev.note && <p className="text-neutral-600 dark:text-neutral-400">“{ev.note}”</p>}
               <p className="text-xs text-neutral-400">{fmtDateTime(ev.created_at, timeFormat, lang)}</p>

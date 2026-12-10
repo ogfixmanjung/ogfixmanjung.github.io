@@ -11,7 +11,8 @@
     "db:start": "supabase start",
     "db:reset": "supabase db reset",
     "test:db": "node tests/db.test.mjs",
-    "test:e2e": "node tests/e2e.mjs"
+    "test:e2e": "node tests/e2e.mjs",
+    "test:ops": "node tests/ops.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",

@@ -3,17 +3,18 @@
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useApp } from '@/lib/app';
+import type { DraftItem } from '@/lib/types';
 import { useManagedStaff } from './filters';
 import { avatarUrl } from './task-bits';
 import { Avatar, Button, Input, cx } from './ui';
 
-export function ChecklistEditor({ items, onChange }: { items: string[]; onChange: (v: string[]) => void }) {
+export function ChecklistEditor({ items, onChange }: { items: DraftItem[]; onChange: (v: DraftItem[]) => void }) {
   const { t } = useApp();
   const [draft, setDraft] = useState('');
-  const add = () => {
+  const add = (kind: 'item' | 'heading' = 'item') => {
     const v = draft.trim();
     if (!v) return;
-    onChange([...items, v]);
+    onChange([...items, kind === 'heading' ? { text: v, kind } : { text: v }]);
     setDraft('');
   };
   const move = (i: number, d: number) => {
@@ -22,24 +23,49 @@ export function ChecklistEditor({ items, onChange }: { items: string[]; onChange
     next.splice(i + d, 0, x);
     onChange(next);
   };
+  const patch = (i: number, p: Partial<DraftItem>) => onChange(items.map((x, j) => (j === i ? { ...x, ...p } : x)));
+  let n = 0;
   return (
     <div className="space-y-2">
-      {items.map((it, i) => (
-        <div key={i} className="flex items-center gap-1.5">
-          <span className="w-5 text-right text-xs text-neutral-400 tabular-nums">{i + 1}.</span>
-          <Input value={it} onChange={(e) => onChange(items.map((x, j) => (j === i ? e.target.value : x)))} className="h-10" aria-label={`${t('taskForm.checklist')} ${i + 1}`} />
-          <button type="button" disabled={i === 0} onClick={() => move(i, -1)} className="rounded-lg p-2 text-neutral-500 hover:bg-neutral-100 disabled:opacity-30 dark:hover:bg-neutral-800" aria-label="↑">
-            <ArrowUp className="size-4" />
-          </button>
-          <button type="button" disabled={i === items.length - 1} onClick={() => move(i, 1)} className="rounded-lg p-2 text-neutral-500 hover:bg-neutral-100 disabled:opacity-30 dark:hover:bg-neutral-800" aria-label="↓">
-            <ArrowDown className="size-4" />
-          </button>
-          <button type="button" onClick={() => onChange(items.filter((_, j) => j !== i))} className="rounded-lg p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10" aria-label={t('common.delete')}>
-            <Trash2 className="size-4" />
-          </button>
-        </div>
-      ))}
-      <div className="flex gap-2">
+      {items.map((it, i) => {
+        const heading = it.kind === 'heading';
+        if (!heading) n++;
+        return (
+          <div key={i} className={cx('flex flex-wrap items-center gap-1.5 sm:flex-nowrap', heading && 'pt-2')}>
+            <span className="w-5 text-right text-xs text-neutral-400 tabular-nums">{heading ? '§' : `${n}.`}</span>
+            <Input
+              value={it.text}
+              onChange={(e) => patch(i, { text: e.target.value })}
+              className={cx('h-10 min-w-0 flex-1', heading && 'font-semibold')}
+              aria-label={`${t('taskForm.checklist')} ${i + 1}`}
+            />
+            {!heading && (
+              <button
+                type="button"
+                onClick={() => patch(i, { conditional: !it.conditional })}
+                aria-pressed={!!it.conditional}
+                title={t('checklist.conditionalHint')}
+                className={cx(
+                  'rounded-lg px-2 py-1.5 text-xs font-medium whitespace-nowrap ring-1',
+                  it.conditional ? 'bg-amber-50 text-amber-800 ring-amber-300 dark:bg-amber-500/15 dark:text-amber-200' : 'text-neutral-500 ring-neutral-200 dark:ring-neutral-700',
+                )}
+              >
+                {t('checklist.conditional')}
+              </button>
+            )}
+            <button type="button" disabled={i === 0} onClick={() => move(i, -1)} className="rounded-lg p-2 text-neutral-500 hover:bg-neutral-100 disabled:opacity-30 dark:hover:bg-neutral-800" aria-label="↑">
+              <ArrowUp className="size-4" />
+            </button>
+            <button type="button" disabled={i === items.length - 1} onClick={() => move(i, 1)} className="rounded-lg p-2 text-neutral-500 hover:bg-neutral-100 disabled:opacity-30 dark:hover:bg-neutral-800" aria-label="↓">
+              <ArrowDown className="size-4" />
+            </button>
+            <button type="button" onClick={() => onChange(items.filter((_, j) => j !== i))} className="rounded-lg p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10" aria-label={t('common.delete')}>
+              <Trash2 className="size-4" />
+            </button>
+          </div>
+        );
+      })}
+      <div className="flex flex-wrap gap-2 sm:flex-nowrap">
         <Input
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -50,15 +76,32 @@ export function ChecklistEditor({ items, onChange }: { items: string[]; onChange
             }
           }}
           placeholder={t('taskForm.itemPlaceholder')}
-          className="h-10"
+          className="h-10 min-w-0 flex-1"
           aria-label={t('taskForm.addItem')}
         />
-        <Button type="button" variant="secondary" onClick={add} icon={<Plus className="size-4" />} disabled={!draft.trim()}>
+        <Button type="button" variant="secondary" onClick={() => add()} icon={<Plus className="size-4" />} disabled={!draft.trim()}>
           {t('taskForm.addItem')}
         </Button>
+        <Button type="button" variant="ghost" onClick={() => add('heading')} disabled={!draft.trim()}>
+          {t('checklist.addHeading')}
+        </Button>
       </div>
+      {items.some((x) => x.conditional) && <p className="text-xs text-neutral-500">{t('checklist.conditionalHint')}</p>}
     </div>
   );
+}
+
+/** Tukar item daripada pangkalan data kepada item borang */
+export function toDraft(items: (DraftItem | string)[] | null | undefined): DraftItem[] {
+  return (items || []).map((c) => (typeof c === 'string' ? { text: c } : { text: c.text, kind: c.kind === 'heading' ? 'heading' : undefined, conditional: c.conditional || undefined }));
+}
+
+/** Item borang → JSON untuk disimpan */
+export function fromDraft(items: DraftItem[]): DraftItem[] {
+  return items
+    .map((x) => ({ ...x, text: x.text.trim() }))
+    .filter((x) => x.text)
+    .map((x) => (x.kind === 'heading' ? { text: x.text, kind: 'heading' as const } : x.conditional ? { text: x.text, conditional: true } : { text: x.text }));
 }
 
 /** Pilih seorang atau lebih pekerja */

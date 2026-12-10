@@ -1,6 +1,7 @@
 /* Teks antara muka. Bahasa Melayu ialah bahasa utama; Bahasa Inggeris pilihan kedua. */
+import { opsEn, opsMs } from './messages-ops';
 
-const ms = {
+const msBase = {
   'app.name': 'OGFIX Staff Management System',
   'app.short': 'OSMS',
 
@@ -431,9 +432,10 @@ const ms = {
   'settings.system': 'Sistem',
 };
 
+const ms = { ...msBase, ...opsMs };
 export type MessageKey = keyof typeof ms;
 
-const en: Record<MessageKey, string> = {
+const enBase: Record<keyof typeof msBase, string> = {
   'app.name': 'OGFIX Staff Management System',
   'app.short': 'OSMS',
   'common.save': 'Save',
@@ -829,6 +831,8 @@ const en: Record<MessageKey, string> = {
   'settings.manager': 'Branch manager',
   'settings.system': 'System',
 };
+
+const en: Record<MessageKey, string> = { ...enBase, ...opsEn };
 
 export const messages = { ms, en };
 export type Lang = keyof typeof messages;

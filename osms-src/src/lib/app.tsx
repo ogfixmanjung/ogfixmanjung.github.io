@@ -5,7 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { errorKey } from './errors';
 import { messages, type Lang, type MessageKey } from './messages';
 import { isConfigured, sb } from './supabase';
-import type { Branch, DirectoryEntry, RefItem, Settings, Staff, StaffDepartment } from './types';
+import type { Branch, DirectoryEntry, RefItem, Responsibility, Settings, Staff, StaffDepartment } from './types';
 
 export type Theme = 'light' | 'dark' | 'system';
 
@@ -37,11 +37,14 @@ interface AppState {
   timeFormat: '12h' | '24h';
   isOwner: boolean;
   isManager: boolean;
+  /** Pemilik, atau pekerja yang diberi tanggungjawab ini */
+  hasResp: (r: Responsibility) => boolean;
   t: (key: MessageKey, vars?: Record<string, string | number>) => string;
   setLang: (l: Lang) => void;
   setTheme: (th: Theme) => void;
   reloadMe: () => Promise<void>;
   reloadRefs: () => Promise<void>;
+  loadSettings: () => Promise<void>;
   toast: (text: string, kind?: Toast['kind']) => void;
   toastError: (err: unknown) => void;
   signOut: () => Promise<void>;
@@ -56,6 +59,7 @@ const DEFAULT_SETTINGS: Settings = {
   company: { name: 'OGFIX MANJUNG', system_name: 'OGFIX Staff Management System' },
   locale: { default_language: 'ms', time_format: '24h', timezone: 'Asia/Kuala_Lumpur', currency: 'RM' },
   tasks: { supervisor_can_approve: true, require_checklist_complete: true },
+  payroll: { cutoff_day: null, submit_days: 3 },
 };
 
 const EMPTY_REFS: Refs = { departments: [], positions: [], categories: [], branches: [], directory: [], staffDepartments: [] };
@@ -168,7 +172,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (l === 'ms' || l === 'en') setLangState(l);
         await Promise.all([loadSettings(), reloadRefs(), refreshUnread()]);
         // Jana tugasan berulang hari ini (idempotent) — tidak menghalang paparan
-        c.rpc('generate_recurring_tasks').then(() => undefined);
+        c.rpc('generate_recurring_tasks').then(() => c.rpc('osms_tick')).then(() => refreshUnread());
       }
     },
     [loadSettings, reloadRefs, refreshUnread],
@@ -271,11 +275,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       timeFormat: settings.locale.time_format === '12h' ? '12h' : '24h',
       isOwner: me?.role === 'owner',
       isManager: me?.role === 'owner' || me?.role === 'supervisor',
+      hasResp: (r) => me?.role === 'owner' || !!me?.responsibilities?.includes(r),
       t,
       setLang,
       setTheme,
       reloadMe,
       reloadRefs,
+      loadSettings,
       toast,
       toastError,
       signOut,
@@ -288,7 +294,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       unread,
       refreshUnread,
     };
-  }, [ready, configured, session, me, meError, settings, refs, lang, theme, t, setLang, setTheme, reloadMe, reloadRefs, toast, toastError, signOut, unread, refreshUnread]);
+  }, [ready, configured, session, me, meError, settings, refs, lang, theme, t, setLang, setTheme, reloadMe, reloadRefs, toast, toastError, signOut, unread, refreshUnread, loadSettings]);
 
   return (
     <Ctx.Provider value={value}>

@@ -2,6 +2,7 @@
 
 import { ArrowLeft, Camera, Mail, Pencil, Phone, Plus, Trash2 } from 'lucide-react';
 import Link from 'next/link';
+import { OffDaysCard } from '@/components/OffDaysCard';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useRef, useState } from 'react';
 import { StaffForm } from '@/components/StaffForm';
@@ -182,6 +183,18 @@ function StaffView() {
             <Row label={t('staff.skillLevel')}>{s.skill_level === null ? '—' : t(`staff.skill.${s.skill_level}` as 'staff.skill.0')}</Row>
             <Row label={t('staff.account')}>{s.user_id ? t('staff.accountLinked') : t('staff.accountPending')}</Row>
           </dl>
+          {!!s.responsibilities?.length && (
+            <div className="mt-4">
+              <p className="text-xs text-neutral-500">{t('staff.responsibilities')}</p>
+              <div className="mt-1 flex flex-wrap gap-1.5">
+                {s.responsibilities.map((r) => (
+                  <Badge key={r} tone="brand">
+                    {t(`resp.${r}`)}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+          )}
           {s.work_schedule && (
             <div className="mt-4">
               <p className="text-xs text-neutral-500">{t('staff.schedule')}</p>
@@ -210,6 +223,17 @@ function StaffView() {
           </div>
           <Progress value={rate} className="mt-2" />
           <p className="mt-4 text-xs text-neutral-400">{t('staff.phase2')}</p>
+        </Card>
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <OffDaysCard staffId={s.id} />
+        <Card className="flex flex-col justify-between gap-3">
+          <SectionTitle>{t('nav.kpi')}</SectionTitle>
+          <p className="text-sm text-neutral-500">{t('kpi.profileHint')}</p>
+          <LinkButton href={`/kpi/?staff=${s.id}`} variant="secondary">
+            {t('kpi.open')}
+          </LinkButton>
         </Card>
       </div>
 

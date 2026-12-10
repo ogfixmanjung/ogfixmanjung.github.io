@@ -4,12 +4,14 @@ import { ArrowLeft, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
-import { ChecklistEditor, StaffPicker } from '@/components/form-bits';
+import { ChecklistEditor, StaffPicker, fromDraft, toDraft } from '@/components/form-bits';
 import { Button, Card, Field, Input, Loading, PageHeader, Segmented, Select, Textarea, Toggle, cx } from '@/components/ui';
 import { useApp } from '@/lib/app';
 import { must } from '@/lib/hooks';
 import { sb } from '@/lib/supabase';
-import type { AssignMode, Priority, Recurrence, TaskTemplate, TaskType } from '@/lib/types';
+import type { AssignMode, DraftItem, Priority, Recurrence, TaskTemplate, TaskType } from '@/lib/types';
+
+const KPI_KEYS = ['daily_checklist', 'weekly_stock', 'roster', 'supplier_return', 'supplier_statement', 'payroll'] as const;
 
 export default function TemplateEditPage() {
   return (
@@ -37,8 +39,12 @@ function TemplateEdit() {
     difficulty: 2,
     points: 10,
     estimated_minutes: '',
-    checklist: [] as string[],
+    checklist: [] as DraftItem[],
     requires_proof: false,
+    requires_review: true,
+    skip_off_days: true,
+    anchor_payroll: false,
+    kpi_key: '',
     assign_mode: 'individual' as AssignMode,
     assignee_ids: [] as string[],
     department_id: '',
@@ -67,8 +73,12 @@ function TemplateEdit() {
           difficulty: tpl.difficulty,
           points: tpl.points,
           estimated_minutes: tpl.estimated_minutes ? String(tpl.estimated_minutes) : '',
-          checklist: tpl.checklist.map((c) => (typeof c === 'string' ? c : c.text)),
+          checklist: toDraft(tpl.checklist),
           requires_proof: tpl.requires_proof,
+          requires_review: tpl.requires_review,
+          skip_off_days: tpl.skip_off_days,
+          anchor_payroll: tpl.anchor === 'payroll_cutoff',
+          kpi_key: tpl.kpi_key || '',
           assign_mode: tpl.assign_mode === 'department' ? 'individual' : tpl.assign_mode,
           assignee_ids: tpl.assignee_ids,
           department_id: tpl.department_id || '',
@@ -103,8 +113,9 @@ function TemplateEdit() {
     const err: Record<string, string> = {};
     if (f.title.trim().length < 2) err.title = t('common.required');
     if (f.assign_mode === 'individual' && !f.assignee_ids.length) err.assignees = t('taskForm.selectStaff');
-    const monthDays = f.recurrence === 'monthly' ? parseMonthDays() : null;
-    if (f.recurrence === 'monthly' && !monthDays) err.month_days = '1–31';
+    const anchored = f.recurrence === 'monthly' && f.anchor_payroll;
+    const monthDays = f.recurrence === 'monthly' && !anchored ? parseMonthDays() : null;
+    if (f.recurrence === 'monthly' && !anchored && !monthDays) err.month_days = '1–31';
     if (f.starts_on && f.ends_on && f.ends_on < f.starts_on) err.ends_on = '≥ ' + f.starts_on;
     setErrors(err);
     if (Object.keys(err).length) return;
@@ -118,13 +129,17 @@ function TemplateEdit() {
       difficulty: f.difficulty,
       points: Math.max(0, Math.min(1000, Math.round(f.points))),
       estimated_minutes: f.estimated_minutes ? Math.max(1, Math.round(Number(f.estimated_minutes))) : null,
-      checklist: f.checklist.map((x) => x.trim()).filter(Boolean).map((text) => ({ text })),
+      checklist: fromDraft(f.checklist),
       requires_proof: f.requires_proof,
+      requires_review: f.requires_review,
+      skip_off_days: f.skip_off_days,
+      anchor: anchored ? 'payroll_cutoff' : null,
+      kpi_key: f.kpi_key || null,
       assign_mode: f.assign_mode,
       assignee_ids: f.assign_mode === 'individual' ? f.assignee_ids : [],
       department_id: f.assign_mode === 'department' ? f.department_id : null,
       recurrence: f.recurrence,
-      recurrence_days: f.recurrence === 'monthly' ? monthDays! : f.recurrence === 'none' ? [] : f.recurrence_days,
+      recurrence_days: f.recurrence === 'monthly' ? (anchored ? [] : monthDays!) : f.recurrence === 'none' ? [] : f.recurrence_days,
       due_time: f.due_time || '18:00',
       due_offset_days: Math.max(0, Math.min(31, Math.round(f.due_offset_days))),
       starts_on: f.starts_on || null,
@@ -215,10 +230,14 @@ function TemplateEdit() {
           </Field>
         )}
         {f.recurrence === 'monthly' && (
+          <Toggle checked={f.anchor_payroll} onChange={(v) => set('anchor_payroll', v)} label={t('templates.anchorPayroll')} />
+        )}
+        {f.recurrence === 'monthly' && !f.anchor_payroll && (
           <Field label={t('templates.monthDays')} hint={t('templates.monthDaysHint')} error={errors.month_days} htmlFor="md">
             <Input id="md" value={f.month_days} onChange={(e) => set('month_days', e.target.value)} inputMode="numeric" />
           </Field>
         )}
+        {f.recurrence !== 'none' && <Toggle checked={f.skip_off_days} onChange={(v) => set('skip_off_days', v)} label={t('templates.skipOffDays')} />}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label={t('templates.dueTime')} htmlFor="due">
             <Input id="due" type="time" value={f.due_time} onChange={(e) => set('due_time', e.target.value)} />
@@ -307,6 +326,17 @@ function TemplateEdit() {
           <ChecklistEditor items={f.checklist} onChange={(v) => set('checklist', v)} />
         </Field>
         <Toggle checked={f.requires_proof} onChange={(v) => set('requires_proof', v)} label={t('taskForm.requiresProof')} />
+        <Toggle checked={f.requires_review} onChange={(v) => set('requires_review', v)} label={t('taskForm.requiresReview')} />
+        <Field label={`${t('templates.kpiKey')} (${t('common.optional')})`} hint={t('templates.kpiKeyHint')} htmlFor="kpi">
+          <Select id="kpi" value={f.kpi_key} onChange={(e) => set('kpi_key', e.target.value)}>
+            <option value="">—</option>
+            {KPI_KEYS.map((k) => (
+              <option key={k} value={k}>
+                {t(`kpi.${k}` as 'kpi.payroll')}
+              </option>
+            ))}
+          </Select>
+        </Field>
         <Toggle checked={f.is_active} onChange={(v) => set('is_active', v)} label={t('templates.active')} />
       </Card>
 

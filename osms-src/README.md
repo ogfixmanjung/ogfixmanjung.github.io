@@ -67,7 +67,10 @@ Tetapan sistem: Bahasa Melayu (pilihan Inggeris), RM, zon waktu Asia/Kuala_Lumpu
 
 1. Supabase Dashboard → **SQL Editor** → **New query**.
 2. Salin seluruh isi [`supabase/migrations/20261210000001_osms_core.sql`](supabase/migrations/20261210000001_osms_core.sql), tampal, kemudian tekan **Run**.
-3. Ulang langkah yang sama untuk [`supabase/migrations/20261210000002_osms_tasks.sql`](supabase/migrations/20261210000002_osms_tasks.sql).
+3. Ulang langkah yang sama, **mengikut turutan**, untuk:
+   - [`supabase/migrations/20261210000002_osms_tasks.sql`](supabase/migrations/20261210000002_osms_tasks.sql)
+   - [`supabase/migrations/20261211000001_osms_task_ops.sql`](supabase/migrations/20261211000001_osms_task_ops.sql) — status item checklist, hari off, susulan, peringatan
+   - [`supabase/migrations/20261211000002_osms_modules.sql`](supabase/migrations/20261211000002_osms_modules.sql) — roster, supplier, payroll, idle task, KPI
 
 > Kalau ada mesej *"pg_cron tidak tersedia"*, itu bukan ralat. Tugasan berulang tetap dijana setiap kali sistem dibuka.
 
@@ -147,17 +150,37 @@ Untuk menguji sebelum digunakan secara rasmi:
 | Urus pekerja | **Pekerja**: profil, jawatan, status (Aktif / Bercuti / Tidak aktif / Berhenti), job scope dan jadual kerja. |
 | Tetapan (Pemilik) | **Tetapan**: nama syarikat, format masa, peraturan tugasan, jawatan, kategori tugasan, cawangan dan log audit. |
 
+| Hari off pekerja | **Pekerja → profil → Tanda hari off**. Tugasan harian tidak dijana pada hari tersebut. Roster yang diluluskan juga menanda hari off secara automatik. |
+| Tanggungjawab khas | **Pekerja → Ubah → Tanggungjawab khas**: Roster, Supplier, Payroll (sulit), Frontdesk. Hanya pemegang Payroll dan pemilik boleh melihat gaji. |
+| Roster | **Roster**: luluskan / tolak roster yang dihantar, atau buka semula dengan sebab. |
+| Supplier | **Supplier → Penyata**: semak laporan bulanan dan luluskan. Sistem tidak membuat bayaran. |
+| Payroll | **Tetapan → Payroll**: tetapkan hari cut-off. **Payroll → Maklumat gaji**: gaji asas, kadar OT, elaun tetap. Luluskan draf payroll dalam **Payroll**. |
+| KPI | **KPI**: pilih pekerja dan tempoh. Setiap KPI menunjukkan formula; KPI tanpa data sebenar dipaparkan *Tiada data*. |
+| Idle task | **Tetapan → Idle Task**: senarai kerja pilihan semasa masa lapang (tidak wajib). |
+
 Mata tugasan diberi **hanya selepas diluluskan**, dengan formula `mata tugasan × (kualiti ÷ 5)`.
 
 ### Pekerja (paling mudah di telefon)
 
 1. Buka sistem. **Dashboard** terus menunjukkan tugasan hari ini, disusun ikut keutamaan.
 2. Tekan tugasan, kemudian **Mula Tugasan**.
-3. Tanda setiap item checklist.
+3. Tanda status setiap item checklist: **Belum Mula, Dalam Proses, Selesai, N/A** (wajib sebab) atau **Tertangguh** (wajib sebab + tarikh susulan). Item tertangguh muncul dalam **Susulan**.
 4. Tekan **Tambah gambar / fail** jika tugasan perlu bukti.
 5. Tekan **Hantar untuk semakan**.
 6. Jika pelanggan datang, tekan **Henti sementara** dan tulis sebab. Selepas itu tekan **Sambung Tugasan**.
 7. Jika diminta pembetulan, sebab akan dipaparkan. Betulkan dan hantar semula.
+
+### Persediaan tugasan Misha
+
+1. Tambah Misha, Hakim, Acap, Azim dan Iqbal melalui **Pekerja → Tambah pekerja** (email dimasukkan di skrin, bukan dalam GitHub).
+2. Jalankan [`supabase/misha-setup.sql`](supabase/misha-setup.sql) di SQL Editor. Ia memberi tanggungjawab Roster/Supplier/Payroll/Frontdesk kepada Misha, dan mencipta:
+   - **Checklist Harian Misha** (A–D, 20 item; due 21:00; terus Selesai bila dihantar; tidak dijana pada hari off)
+   - **Semakan Mingguan (Jumaat)** dan **Roster Minggu Berikutnya (Sabtu, sebelum 6:00 petang)**
+   - **Return Barang Supplier (25hb)**, **Penyata Bayaran Supplier (26hb)** dan **Payroll Bulanan** (sehari selepas cut-off)
+   - 8 Idle Task
+3. Tetapkan hari cut-off dalam **Tetapan → Payroll** dan maklumat gaji dalam **Payroll → Maklumat gaji**.
+
+Fail ini selamat dijalankan semula (templat dikemas kini, bukan diduplikasi).
 
 Untuk "install" di telefon: buka link, kemudian **Add to Home Screen**.
 
@@ -181,6 +204,13 @@ Semua jadual mempunyai `branch_id` atau dipautkan kepada pekerja, jadi multi-caw
 | `task_events` | Sejarah setiap tugasan & aktiviti terkini |
 | `notifications` | Notifikasi dalam sistem |
 | `audit_log` | Rekod setiap perubahan (siapa, bila, apa) |
+| `staff_off_days` | Hari off / cuti pekerja (manual atau daripada roster diluluskan) |
+| `task_followups`, `task_reminders` | Susulan item tertangguh; rekod peringatan (supaya tidak berulang) |
+| `rosters`, `roster_shifts` | Roster mingguan & syif (Draf → Menunggu Kelulusan → Diluluskan → Diedarkan) |
+| `suppliers`, `supplier_returns` | Supplier & return barang (aliran status dikawal) |
+| `supplier_statements`, `supplier_statement_lines`, `supplier_reports` | Penyata bayaran & laporan bulanan untuk kelulusan pemilik |
+| `staff_pay`, `payroll_runs`, `payroll_items`, `payroll_changes` | Payroll (sulit; setiap perubahan direkod bersama sebab) |
+| `idle_tasks`, `idle_task_logs` | Idle task pilihan & rekod |
 
 **Status tugasan**: Belum dimulakan → Sedang dilakukan → Menunggu semakan → Selesai, ditambah *Perlu pembetulan* dan *Tergendala*. **Lewat** dikira secara automatik apabila tarikh akhir berlalu dan tugasan belum dihantar.
 
@@ -197,6 +227,8 @@ Semua jadual mempunyai `branch_id` atau dipautkan kepada pekerja, jadi multi-caw
 - Hanya email yang didaftarkan oleh pemilik boleh membuka akaun.
 - Bukti tugasan disimpan dalam storan **peribadi** dengan pautan sementara (1 jam).
 - Log audit merekod setiap perubahan, dan hanya pemilik boleh membacanya.
+- Maklumat gaji hanya boleh dibaca oleh pemilik dan pemegang tanggungjawab **Payroll**. Semua perubahan payroll melalui fungsi database yang mewajibkan sebab.
+- Roster, laporan supplier dan payroll dikunci semasa menunggu kelulusan; hanya pemilik boleh meluluskan.
 - `config.js` hanya mengandungi *anon key*, yang memang direka untuk didedahkan. Jangan sekali-kali letak *service_role key* di mana-mana fail.
 
 ## 8. Pembangunan & ujian
@@ -214,8 +246,9 @@ Cipta akaun ujian lokal: jalankan `supabase/akaun-ujian.sql` dengan kata laluan 
 
 ```bash
 npm run test:db           # 36 ujian keselamatan & aliran tugasan
+npm run test:ops          # 42 ujian modul operasi (checklist, hari off, roster, supplier, payroll, KPI)
 npm run build             # bina ke out-build/
-npm run test:e2e          # 21 langkah ujian browser (perlu out-build dihidang di http://127.0.0.1:3000/osms/)
+npm run test:e2e          # 28 langkah ujian browser (perlu out-build dihidang di http://127.0.0.1:3000/osms/)
 ```
 
 Untuk terbitkan versi baharu: `npm run deploy`. Ia membina dan menyalin ke `../osms/`, dan `config.js` dikekalkan. Kemudian commit dan merge ke `main`.

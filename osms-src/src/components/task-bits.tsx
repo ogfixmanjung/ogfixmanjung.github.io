@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useApp } from '@/lib/app';
 import { displayStatus, fmtDate, fmtTime, klToday, isoToKl } from '@/lib/format';
 import type { DisplayStatus, Priority, Task } from '@/lib/types';
+import { checklistStats } from './ops-bits';
 import { Avatar, Badge, cx, type Tone } from './ui';
 
 const statusTone: Record<DisplayStatus, Tone> = {
@@ -50,8 +51,10 @@ export function DueLabel({ dueAt }: { dueAt: string | null }) {
 
 export function TaskRow({ task, showAssignee }: { task: Task; showAssignee?: boolean }) {
   const { t, staffName, refs } = useApp();
-  const done = task.checklist.filter((c) => c.done).length;
-  const total = task.checklist.length;
+  // N/A tidak dikira; tajuk bahagian diabaikan
+  const stats = checklistStats(task.checklist);
+  const done = stats.done;
+  const total = stats.total - stats.na;
   const dir = refs.directory.find((d) => d.id === task.assignee_id);
   return (
     <Link

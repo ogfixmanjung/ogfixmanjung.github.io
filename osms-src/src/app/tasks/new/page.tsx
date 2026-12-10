@@ -4,13 +4,13 @@ import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
-import { ChecklistEditor, StaffPicker } from '@/components/form-bits';
+import { ChecklistEditor, StaffPicker, fromDraft, toDraft } from '@/components/form-bits';
 import { Button, Card, Field, Input, Loading, PageHeader, Select, Textarea, Toggle } from '@/components/ui';
 import { useApp } from '@/lib/app';
 import { isoToKl, klToday, klToIso } from '@/lib/format';
 import { must } from '@/lib/hooks';
 import { sb } from '@/lib/supabase';
-import type { Priority, Task, TaskTemplate, TaskType } from '@/lib/types';
+import type { DraftItem, Priority, Task, TaskTemplate, TaskType } from '@/lib/types';
 
 export default function NewTaskPage() {
   return (
@@ -36,7 +36,8 @@ interface FormState {
   assigned_date: string;
   due_date: string;
   due_time: string;
-  checklist: string[];
+  checklist: DraftItem[];
+  requires_review: boolean;
   requires_proof: boolean;
   admin_note: string;
   save_template: boolean;
@@ -58,6 +59,7 @@ const blank = (): FormState => ({
   due_time: '18:00',
   checklist: [],
   requires_proof: false,
+  requires_review: true,
   admin_note: '',
   save_template: false,
   template_id: '',
@@ -115,8 +117,9 @@ function TaskForm() {
           assigned_date: task.assigned_date,
           due_date: due?.date || '',
           due_time: due?.time || '',
-          checklist: task.checklist.map((c) => c.text),
+          checklist: toDraft(task.checklist),
           requires_proof: task.requires_proof,
+          requires_review: task.requires_review,
           admin_note: task.admin_note || '',
         });
       } catch (e) {
@@ -139,8 +142,9 @@ function TaskForm() {
       difficulty: tpl.difficulty,
       points: tpl.points,
       estimated_minutes: tpl.estimated_minutes ? String(tpl.estimated_minutes) : '',
-      checklist: tpl.checklist.map((c) => (typeof c === 'string' ? c : c.text)),
+      checklist: toDraft(tpl.checklist),
       requires_proof: tpl.requires_proof,
+      requires_review: tpl.requires_review,
       due_time: tpl.due_time?.slice(0, 5) || x.due_time,
       assignees: x.assignees.length ? x.assignees : tpl.assign_mode === 'individual' ? tpl.assignee_ids : x.assignees,
     }));
@@ -171,6 +175,7 @@ function TaskForm() {
       assigned_date: f.assigned_date,
       due_at: f.due_date ? klToIso(f.due_date, f.due_time || '23:59') : null,
       requires_proof: f.requires_proof,
+      requires_review: f.requires_review,
       admin_note: f.admin_note.trim() || null,
     };
     try {
@@ -178,10 +183,10 @@ function TaskForm() {
       if (editId) {
         const prev = must(await c.from('tasks').select('checklist').eq('id', editId).single()) as Pick<Task, 'checklist'>;
         // Kekalkan status tanda bagi item yang sama
-        const checklist = f.checklist
-          .map((text) => text.trim())
-          .filter(Boolean)
-          .map((text) => prev.checklist.find((p) => p.text === text) || { text, done: false });
+        const checklist = fromDraft(f.checklist).map((d) => {
+          const p = prev.checklist.find((x) => x.text === d.text && (x.kind || 'item') === (d.kind || 'item'));
+          return p ? { ...p, conditional: !!d.conditional } : d;
+        });
         must(await c.from('tasks').update({ ...base, task_type: f.task_type, assignee_id: f.assignees[0], checklist }).eq('id', editId).select('id'));
         toast(t('common.saved'));
         router.push(`/tasks/view/?id=${editId}`);
@@ -195,7 +200,7 @@ function TaskForm() {
         assignee_id,
         group_id: group,
         template_id: f.template_id || null,
-        checklist: f.checklist.map((text) => ({ text })),
+        checklist: fromDraft(f.checklist),
       }));
       const created = must(await c.from('tasks').insert(rows).select('id')) as { id: string }[];
       if (f.save_template && !f.template_id) {
@@ -208,8 +213,9 @@ function TaskForm() {
           difficulty: base.difficulty,
           points: base.points,
           estimated_minutes: base.estimated_minutes,
-          checklist: f.checklist.map((text) => ({ text })),
+          checklist: fromDraft(f.checklist),
           requires_proof: base.requires_proof,
+          requires_review: base.requires_review,
           assign_mode: 'individual',
           assignee_ids: f.assignees,
           recurrence: 'none',
@@ -339,6 +345,7 @@ function TaskForm() {
           <ChecklistEditor items={f.checklist} onChange={(v) => set('checklist', v)} />
         </Field>
         <Toggle checked={f.requires_proof} onChange={(v) => set('requires_proof', v)} label={t('taskForm.requiresProof')} />
+        <Toggle checked={f.requires_review} onChange={(v) => set('requires_review', v)} label={t('taskForm.requiresReview')} />
         <Field label={t('taskForm.adminNote')} htmlFor="an">
           <Textarea id="an" value={f.admin_note} onChange={(e) => set('admin_note', e.target.value)} className="min-h-16" />
         </Field>
