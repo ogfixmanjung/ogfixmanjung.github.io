@@ -91,6 +91,20 @@
     saveSettings(value) {
       return tx('settings', 'readwrite', (s) => reqP(s.put({ key: 'shop', value })));
     },
+
+    /* ---- kutipan harian: disimpan dalam store 'settings' (kunci kd:TARIKH / ks:BULAN) ---- */
+    kutipanMonth(month) {
+      return tx('settings', 'readonly', (s) => reqP(s.getAll())).then((all) => ({
+        days: all.filter((r) => String(r.key).startsWith('kd:' + month + '-')).map((r) => r.value),
+        sah: (all.find((r) => r.key === 'ks:' + month) || {}).value || null,
+      }));
+    },
+    putKutipan(day) {
+      return tx('settings', 'readwrite', (s) => reqP(s.put({ key: 'kd:' + day.id, value: day })));
+    },
+    setKutipanSah(month, data) {
+      return tx('settings', 'readwrite', (s) => reqP(data ? s.put({ key: 'ks:' + month, value: data }) : s.delete('ks:' + month)));
+    },
     onChange() {},
   };
 

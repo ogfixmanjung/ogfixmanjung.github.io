@@ -315,6 +315,55 @@
       await fs.collection('config').doc('shop').set(JSON.parse(JSON.stringify(value)));
     },
 
+    /* ---- kutipan harian: satu dokumen sehari (kutipan/TARIKH), pengesahan bulan (kutipanSah/BULAN) ---- */
+    async kutipanMonth(month) {
+      const [q, s] = await Promise.all([
+        fs.collection('kutipan').where('month', '==', month).get(),
+        fs.collection('kutipanSah').doc(month).get(),
+      ]);
+      return { days: q.docs.map(fromDoc), sah: s.exists ? s.data() : null };
+    },
+    /* Kemaskini langsung bila staff lain isi / owner sahkan. Pulang fungsi untuk berhenti. */
+    watchKutipan(month, cb) {
+      let days = null;
+      let sah = null;
+      let gotSah = false;
+      const fire = () => days && gotSah && cb({ days: days.slice(), sah });
+      const u1 = fs
+        .collection('kutipan')
+        .where('month', '==', month)
+        .onSnapshot(
+          (snap) => {
+            days = snap.docs.map(fromDoc);
+            fire();
+          },
+          (err) => console.error('kutipan', err)
+        );
+      const u2 = fs
+        .collection('kutipanSah')
+        .doc(month)
+        .onSnapshot(
+          (doc) => {
+            sah = doc.exists ? doc.data() : null;
+            gotSah = true;
+            fire();
+          },
+          (err) => console.error('kutipanSah', err)
+        );
+      return () => {
+        u1();
+        u2();
+      };
+    },
+    putKutipan(day) {
+      return settle(fs.collection('kutipan').doc(day.id).set(JSON.parse(JSON.stringify(day))));
+    },
+    async setKutipanSah(month, data) {
+      const ref = fs.collection('kutipanSah').doc(month);
+      if (data) await ref.set(JSON.parse(JSON.stringify(data)));
+      else await ref.delete();
+    },
+
     onChange(cb) {
       changeCbs.push(cb);
     },
