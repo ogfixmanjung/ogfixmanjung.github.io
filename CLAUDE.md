@@ -1,0 +1,82 @@
+# Panduan untuk Claude (dan sesiapa yang menyelenggara repo ini)
+
+App **Terima Device OGFIX** ialah PWA statik untuk kedai repair phone: resit digital, status repair, serahan, waranti, kutipan harian dan komisen. Ia di-host di GitHub Pages: https://ogfixmanjung.github.io/
+
+> Fail ini awam (repo dan GitHub Pages). **Jangan** tulis email, password, nombor telefon atau data pelanggan sebenar di sini.
+
+## 1. Cara bekerja dengan owner (WAJIB)
+
+- Balas dalam **Bahasa Melayu santai**, ringkas dan jelas. Owner bukan programmer.
+- **Bincang dulu, jangan terus buat.** Bila owner bertanya ("boleh tak…", "macam mana…"), terangkan pilihan, beri cadangan, dan tanya apa yang perlu diputuskan.
+- **Bina hanya selepas owner kata "ok buat"** (atau setuju dengan jelas). Kalau jawapan owner kabur, tanya semula.
+- Selepas bina: uji, commit, push ke branch kerja, buka PR, kemudian tunggu.
+- **Merge hanya bila owner kata "ok merge"** (atau "merge"). Selepas merge, sahkan `version.json` live menunjukkan versi baru.
+- Repo lama `asyrafwork54-oss/SYSTEM-TERIMA-DEVICE-OGFIX` ialah repo redirect. **Jangan padam.**
+- Folder `osms/` dan `osms-src/` ialah sistem berasingan (OSMS, pengurusan pekerja). Jangan ubah folder ini kecuali owner minta.
+
+## 2. Struktur fail
+
+| Fail | Isi |
+|---|---|
+| `index.html` | Kerangka app dan menu (`.nav`) |
+| `resit.html` | Resit untuk pelanggan (link `resit.html?id=TOKEN` atau `#r=...`) |
+| `js/app.js` | Hampir semua logik: router, borang, status, serahan, waranti, Kerja saya, Kutipan, Laporan, Tetapan |
+| `js/render.js` | `STATUS`, terma lalai, `money`, `fmtDate`, `renderReceipt`, `customerLink` |
+| `js/db-cloud.js` | Mod cloud (Firebase Auth + Firestore, compat SDK 10.14.1) |
+| `js/db-local.js` | Mod tempatan (IndexedDB), digunakan untuk ujian |
+| `js/db.js` | Pilih mod: `FIREBASE_CONFIG` ada → cloud, `null` → tempatan |
+| `js/config.js` | Konfigurasi Firebase awam (bukan rahsia) |
+| `js/export.js`, `js/viewer.js`, `js/logo.js` | Simpan resit (PNG/PDF), pemapar gambar, logo `ogfix.` (`OGFIX_LOGO()`) |
+| `css/style.css` | Semua gaya, termasuk `@media print` |
+| `sw.js` | Service worker (cache offline) |
+| `firestore.rules` | Peraturan keselamatan Firestore (**templat**, lihat seksyen 4) |
+
+## 3. Naik versi (setiap perubahan yang dikeluarkan)
+
+Tukar **kelima-lima** tempat ini kepada nombor yang sama (contoh 26 → 27):
+
+1. `js/app.js`: `const APP_VERSION = '27';`
+2. `version.json`: `{ "v": "27" }`
+3. `index.html`: semua `?v=27`
+4. `resit.html`: semua `?v=27`
+5. `sw.js`: `const CACHE = 'ogfix-v27';`
+
+App menyemak `version.json` dan memaparkan bar kemas kini kepada pengguna.
+
+## 4. Firestore rules (owner publish sendiri)
+
+- `firestore.rules` dalam repo menggunakan **placeholder** `EMAIL_OWNER@gmail.com`. Jangan commit email owner sebenar.
+- Rules **tidak** dideploy secara automatik. Bila rules berubah, berikan owner **teks rules penuh** dengan email owner sudah diisi (owner beri email jika perlu), kemudian bimbing owner: Firebase Console → Firestore Database → Rules → padam semua → tampal → **Publish**.
+- Ingatkan owner untuk semak dulu email owner dalam rules sedia ada sebelum memadam.
+- Prinsip: staff yang diluluskan boleh baca dan tulis, tetapi setiap kemas kini mesti **menambah tepat satu log** atas nama sendiri (`logAppendedByMe`). Owner sahaja boleh padam dan ubah tetapan.
+
+## 5. Data (Firestore)
+
+| Koleksi | Isi |
+|---|---|
+| `jobs/{id}` | Satu device. Medan penting: `status`, `customer`, `device`, `pic`, `pickupCode`, `history[]`, `log[]`, `pickup{at, finalPrice, paid, method, warrantyDays, warrantyEnd}`, `warrantyOf`, `receiptToken`, `active` |
+| `photos/{id}__{i}` | Gambar device (dataURL) |
+| `receipts/{token}` | Salinan resit awam (tanpa passcode, gambar atau tandatangan) |
+| `counters/{prefix}` | Nombor resit seterusnya |
+| `config/shop` | Tetapan kedai |
+| `config/staff` | `owner` + senarai `emails` staff yang diluluskan |
+| `kutipan/{YYYY-MM-DD}` | Kutipan sehari: `cash, qr, tng, transfer, card, niagawan, note, month, date, log[]` |
+| `kutipanSah/{YYYY-MM}` | Pengesahan bulan oleh owner. Bila wujud, bulan **dikunci** untuk staff. |
+
+## 6. Peraturan perniagaan penting
+
+- **Status:** diterima → diperiksa → menunggu_part → dibaiki → siap → diambil (atau batal).
+- **WhatsApp:** `window.open` mesti dipanggil **terus dalam klik** (sebelum sebarang `await`), kerana iPhone menyekat tetingkap yang dibuka selepas proses async.
+- **Mesej Siap:** templat `settings.siapMsg` dengan `{salam} {nama} {device} {resit} {kod} {harga} {link} {kedai} {nota}`. Baris yang kosong dibuang.
+- **Kod ambil** 4 digit diguna semula selepas device diambil. Carian tetap boleh cari kod lama dan memaparkannya sebagai "kod lama".
+- **Carian Senarai:** bila ada teks carian dan tapisan "Aktif", app cari dalam **semua rekod**.
+- **Claim waranti:** job claim ada `warrantyOf`. Semasa serahan, "Sambung waranti asal" menyimpan `pickup.warrantyEnd`.
+- **Kutipan harian:** Jumlah = Cash + QR + QR TNG + Transfer + Card. Beza = Jumlah − Total Niagawan. Staff boleh isi dan nampak semua. Owner sahkan bulan untuk mengunci, dan boleh buka kunci. Tarikh akan datang tidak boleh diisi. Cetak ikut borang kertas (A4).
+- **Komisen:** kedai mesti capai sasaran (`settings.commissionTarget`, lalai RM50,000) daripada **Jumlah Kutipan terkumpul ikut hari**. Bermula **hari** sasaran dicapai, setiap phone yang **dibayar (diambil) pada hari itu dan selepasnya** memberi PIC `commissionRate`% (lalai 10%) × harga akhir, dikira penuh. Claim RM0 dan job tanpa PIC tidak dikira. Technician boleh nampak progres kedai.
+
+## 7. Ujian
+
+- **Mod tempatan:** layan repo (`python3 -m http.server 8765`), dan dalam Playwright gantikan `js/config.js` dengan `window.FIREBASE_CONFIG = null;`. Data diisi melalui `LocalDB`.
+- **Mod cloud:** Firebase emulator (`firebase-tools`, `--only auth,firestore --project demo-ogfix`) dengan `firestore.rules` (email owner ditukar kepada akaun ujian). App guna emulator bila `projectId` bermula dengan `demo-`.
+- Uji dua pengguna (owner + staff), termasuk cubaan staff menulis terus ke database yang mesti **ditolak**.
+- Gunakan **data rekaan sahaja** dalam ujian, screenshot dan video.
