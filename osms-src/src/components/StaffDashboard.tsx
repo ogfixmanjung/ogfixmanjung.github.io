@@ -8,6 +8,7 @@ import { addDays, endOfMonth, fmtDate, fmtRelative, isOpen, klToday, PRIORITY_OR
 import { must, useAsync } from '@/lib/hooks';
 import { sb } from '@/lib/supabase';
 import type { Followup, IdleLog, IdleTask, PayrollRun, Roster, SupplierReport, SupplierReturn, Task } from '@/lib/types';
+import { NextUp } from './NextUp';
 import { ApprovalBadge, checklistStats, fmtMonth } from './ops-bits';
 import { StatusBadge, TaskRow } from './task-bits';
 import { Badge, Button, Card, Empty, Input, Loading, PageHeader, Progress, SectionTitle, StatTile } from './ui';
@@ -108,6 +109,19 @@ export function StaffDashboard() {
           <Clock className="size-4" /> {t('dash.workHours')}: {me.work_schedule}
         </p>
       )}
+
+      <NextUp
+        today={today}
+        weekStart={weekStart}
+        todayTasks={d.today}
+        overdue={d.overdue}
+        followups={d.followups}
+        rosterNext={rosterNext}
+        rRoster={rRoster}
+        report={rSupplier ? report : undefined}
+        run={rPayroll ? run : undefined}
+        hasIdle={d.idle.length > 0}
+      />
 
       {/* ---------------- HARI INI ---------------- */}
       <section className="space-y-3">
