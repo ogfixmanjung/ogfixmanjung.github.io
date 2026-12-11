@@ -127,7 +127,10 @@ function AppLayout({ children }: { children: ReactNode }) {
       (n.show === 'owner' && isOwner) ||
       ((n.show === 'roster' || n.show === 'supplier' || n.show === 'payroll' || n.show === 'frontdesk') && hasResp(n.show)),
   );
-  const active = (href: string) => (href === '/' ? pathname === '/' : pathname.startsWith(href));
+  const matches = (href: string) => (href === '/' ? pathname === '/' : pathname.startsWith(href));
+  // Halaman semasa: padanan paling panjang (contoh /payroll/run/ → Payroll)
+  const current = items.filter((n) => matches(n.href)).sort((a, b) => b.href.length - a.href.length)[0];
+  const active = (href: string) => current?.href === href;
   const labelFor = (n: NavItem) => (n.href === '/tasks/' && !isManager ? t('nav.myTasks') : t(n.key));
 
   useEffect(() => setOpen(false), [pathname]);
@@ -142,8 +145,11 @@ function AppLayout({ children }: { children: ReactNode }) {
           href={n.href}
           className={cx(
             'flex items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] font-medium transition',
-            active(n.href) ? 'bg-brand-700 text-white dark:bg-brand-600' : 'text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800',
+            active(n.href)
+              ? 'bg-brand-500 font-semibold text-white shadow-sm shadow-brand-500/30 dark:bg-brand-500'
+              : 'text-neutral-700 hover:bg-brand-50 hover:text-brand-700 dark:text-neutral-300 dark:hover:bg-neutral-800',
           )}
+          aria-current={active(n.href) ? 'page' : undefined}
         >
           <n.icon className="size-[18px]" aria-hidden />
           <span className="flex-1">{labelFor(n)}</span>
@@ -194,11 +200,19 @@ function AppLayout({ children }: { children: ReactNode }) {
 
       {/* Bar atas mudah alih */}
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-neutral-200/80 bg-white/80 px-4 backdrop-blur-xl lg:hidden dark:border-neutral-800 dark:bg-neutral-950/80">
-        <Link href="/" className="flex items-center gap-2">
-          <Logo className="h-6" />
-          <span className="text-[11px] font-semibold tracking-[0.18em] text-brand-700 dark:text-brand-300">OSMS</span>
-        </Link>
-        <div className="flex items-center gap-1">
+        <div className="flex min-w-0 items-center gap-2">
+          <Link href="/" className="flex shrink-0 items-center gap-2">
+            <Logo className="h-6" />
+            <span className={cx('text-[11px] font-semibold tracking-[0.18em] text-brand-700 dark:text-brand-300', current && current.href !== '/' && 'hidden min-[400px]:inline')}>OSMS</span>
+          </Link>
+          {current && current.href !== '/' && (
+            <span className="flex min-w-0 items-center gap-1.5 rounded-full bg-brand-500 px-2.5 py-1 text-xs font-semibold text-white" aria-current="page">
+              <current.icon className="size-3.5 shrink-0" aria-hidden />
+              <span className="truncate">{labelFor(current)}</span>
+            </span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
           <Link href="/notifications/" className="relative rounded-full p-2 text-neutral-700 dark:text-neutral-300" aria-label={t('nav.notifications')}>
             <Bell className="size-5" />
             {unread > 0 && <span className="absolute top-1 right-1 min-w-4 rounded-full bg-red-500 px-1 text-center text-[10px] leading-4 font-semibold text-white">{unread}</span>}
@@ -239,9 +253,12 @@ function AppLayout({ children }: { children: ReactNode }) {
               <Link
                 key={n.href}
                 href={n.href}
-                className={cx('relative flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] font-medium', active(n.href) ? 'text-brand-700 dark:text-brand-300' : 'text-neutral-500')}
+                aria-current={active(n.href) ? 'page' : undefined}
+                className={cx('relative flex flex-1 flex-col items-center gap-0.5 py-1.5 text-[11px]', active(n.href) ? 'font-semibold text-brand-600 dark:text-brand-300' : 'font-medium text-neutral-500')}
               >
-                <n.icon className="size-[22px]" aria-hidden />
+                <span className={cx('flex h-7 w-12 items-center justify-center rounded-full transition', active(n.href) && 'bg-brand-500 text-white')}>
+                  <n.icon className="size-[20px]" aria-hidden />
+                </span>
                 {labelFor(n)}
                 {n.href === '/notifications/' && unread > 0 && <span className="absolute top-1 right-[calc(50%-18px)] size-2 rounded-full bg-red-500" />}
               </Link>
