@@ -37,7 +37,6 @@
       '{salam} {nama},\n\n{device} anda sudah SIAP dibaiki dan boleh diambil di kedai 😊\n\nNo. Resit: *{resit}*\nKod Ambil: *{kod}*\nBaki bayaran: {harga}\n\nResit digital: {link}\n\nTerima kasih,\n*{kedai}*',
     commissionTarget: 50000,
     commissionRate: 10,
-    commissionMode: 'lebihan',
     showTargetToTech: true,
     reviewMsg:
       'Terima kasih kerana memilih {kedai}! 🙏\n\nKalau berpuas hati dengan servis kami, sudi tak luangkan 1 minit untuk beri review di Google? Ia sangat membantu kedai kecil macam kami:\n{link}',
@@ -230,35 +229,52 @@
 
   const INTAKE_WARRANTY = { tidak: 'Tiada waranti', kedai: 'Waranti kedai', pengeluar: 'Waranti pengeluar / lain' };
 
-  /* ---------- komisen technician (bulanan) ---------- */
+  /* ---------- komisen technician (bulanan) ----------
+     1. Kedai mesti capai sasaran kutipan sebulan dahulu (Jumlah di halaman Kutipan:
+        Cash + QR + QR TNG + Transfer + Card, terkumpul ikut hari).
+     2. Bermula HARI kutipan terkumpul capai sasaran, setiap phone yang dibayar
+        (diambil) pada hari itu dan selepasnya: PIC dapat kadar% x harga akhir. */
   function monthKey(d) {
     d = new Date(d);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   }
 
-  /* Jualan setiap PIC ikut bulan (harga akhir job yang diambil dalam [start, end)) */
-  function picMonthlySales(jobs, start, end) {
-    const out = {};
-    jobs.forEach((j) => {
-      if (!j.pic || !j.pickup || !j.pickup.at) return;
-      const t = new Date(j.pickup.at).getTime();
-      if (t < start.getTime() || t >= end.getTime()) return;
-      const m = monthKey(j.pickup.at);
-      out[j.pic] = out[j.pic] || {};
-      out[j.pic][m] = (out[j.pic][m] || 0) + Number(j.pickup.finalPrice || 0);
+  async function shopTarget(month) {
+    const target = Number(settings.commissionTarget || 0);
+    let days = [];
+    let ok = true;
+    try {
+      days = (await DB.kutipanMonth(month)).days || [];
+    } catch (e) {
+      ok = false;
+    }
+    days = days.filter((d) => d.month === month).sort((a, b) => (a.date < b.date ? -1 : 1));
+    let cum = 0;
+    let hitDate = null;
+    days.forEach((d) => {
+      cum += kpSum(d);
+      if (!hitDate && target > 0 && cum >= target) hitDate = d.date;
     });
-    return out;
+    if (target <= 0) hitDate = month + '-01';
+    return { month, target, total: kpRound(cum), hitDate, ok };
   }
 
-  function commissionFor(sales) {
-    const target = Number(settings.commissionTarget || 0);
+  /* Job yang layak komisen dalam bulan itu (dibayar pada / selepas hari capai sasaran) */
+  function commissionJobs(jobs, month, hitDate) {
     const rate = Number(settings.commissionRate || 0) / 100;
-    if (sales < target || !rate) return 0;
-    return settings.commissionMode === 'semua' ? sales * rate : (sales - target) * rate;
+    if (!hitDate || !rate) return [];
+    return jobs
+      .filter(
+        (j) =>
+          j.pic && j.pickup && j.pickup.at && monthKey(j.pickup.at) === month &&
+          ymd(new Date(j.pickup.at)) >= hitDate && Number(j.pickup.finalPrice) > 0
+      )
+      .map((j) => ({ job: j, at: j.pickup.at, price: Number(j.pickup.finalPrice), com: kpRound(Number(j.pickup.finalPrice) * rate) }))
+      .sort((a, b) => (a.at < b.at ? -1 : 1));
   }
 
   function commissionRule() {
-    return `${Number(settings.commissionRate || 0)}% ${settings.commissionMode === 'semua' ? 'atas semua jualan' : 'atas jualan melebihi sasaran'} selepas capai sasaran ${money(settings.commissionTarget)} sebulan`;
+    return `Kedai perlu capai kutipan ${money(settings.commissionTarget)} sebulan (Jumlah di halaman Kutipan). Bermula hari sasaran dicapai, setiap phone yang dibayar pada hari itu dan selepasnya: PIC dapat ${Number(settings.commissionRate || 0)}% daripada harga akhir`;
   }
 
   /* ---------- pilihan tempoh waranti ---------- */
@@ -2423,7 +2439,7 @@
       </div>`;
     };
 
-    const draw = (jobs) => {
+    const draw = (jobs, kt) => {
       byId = {};
       jobs.forEach((j) => (byId[j.id] = j));
       if (!mine) {
@@ -2438,17 +2454,19 @@
       };
       const my = active.filter((j) => j.pic === mine);
       let progress = '';
-      if (settings.showTargetToTech !== false && Number(settings.commissionTarget) > 0) {
-        const now = new Date();
-        const ms = new Date(now.getFullYear(), now.getMonth(), 1);
-        const me2 = (picMonthlySales(jobs, ms, new Date(now.getFullYear(), now.getMonth() + 1, 1))[mine] || {})[monthKey(now)] || 0;
-        const target = Number(settings.commissionTarget);
-        const pct = Math.min(100, Math.round((me2 / target) * 100));
-        const com = commissionFor(me2);
+      if (kt && kt.ok) {
+        const pct = kt.target ? Math.min(100, Math.round((kt.total / kt.target) * 100)) : 100;
+        const mineCom = commissionJobs(jobs, kt.month, kt.hitDate).filter((x) => x.job.pic === mine);
+        const com = kpRound(mineCom.reduce((a, x) => a + x.com, 0));
         progress = `<section class="card target-card">
-          <div class="target-head"><strong>🎯 Sasaran bulan ini</strong><span>${money(me2)} / ${money(target)}</span></div>
+          <div class="target-head"><strong>🎯 Sasaran kedai bulan ini</strong><span>${money(kt.total)} / ${money(kt.target)}</span></div>
           <div class="target-bar"><span style="width:${pct}%"></span></div>
-          <div class="small muted">${me2 >= target ? `✅ Sasaran dicapai · anggaran komisen <strong>${money(com)}</strong>` : `${pct}% · lagi ${money(target - me2)} untuk layak komisen`}</div>
+          <div class="small">${
+            kt.hitDate
+              ? `✅ Kedai capai sasaran pada <strong>${fmtDate(kt.hitDate + 'T12:00:00', false)}</strong> · Komisen anda: <strong>${money(com)}</strong> (${mineCom.length} phone)`
+              : `<span class="muted">${pct}% · lagi <strong>${money(kt.target - kt.total)}</strong> untuk kedai capai sasaran. Selepas itu, anda dapat ${Number(settings.commissionRate || 0)}% bagi setiap phone yang dibayar.</span>`
+          }</div>
+          <div class="small muted">Dikira daripada kutipan harian (halaman Kutipan).</div>
         </section>`;
       }
       const todo = my.filter((j) => ['diterima', 'diperiksa', 'dibaiki'].includes(j.status)).sort(sortQ);
@@ -2481,9 +2499,10 @@
     let mineMap = new Map();
     const refresh = async () => {
       const jobs = await DB.allJobs();
+      const kt = settings.showTargetToTech !== false && mine ? await shopTarget(monthKey(new Date())) : null;
       if (currentView !== 'saya' || !$('#mineBody')) return;
       mineMap = new Map(jobs.map((j) => [j.id, j]));
-      draw(jobs);
+      draw(jobs, kt);
     };
     listRefresh = refresh;
 
@@ -2674,43 +2693,51 @@
     </div>`;
   }
 
-  function commissionCard(jobs, start, end) {
-    const bySales = picMonthlySales(jobs, start, end);
-    const months = new Set();
-    Object.values(bySales).forEach((m) => Object.keys(m).forEach((k) => months.add(k)));
+  async function commissionCard(jobs, start, end) {
     const fullMonths = start.getDate() === 1 && end.getDate() === 1 && start.getHours() === 0 && end.getHours() === 0;
     if (!fullMonths)
       return `<div class="card"><h3>💰 Komisen technician</h3><p class="small muted">Komisen dikira ikut bulan. Pilih tempoh <strong>Bulan ini</strong>, <strong>Bulan lepas</strong> atau <strong>Tahun ini</strong> untuk melihat kiraan komisen.</p></div>`;
-    const single = monthKey(start) === monthKey(new Date(end.getTime() - 1));
-    const pics = Array.from(new Set(picList().concat(Object.keys(bySales))));
-    const target = Number(settings.commissionTarget || 0);
+    const months = [];
+    for (let d = new Date(start); d < end; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) months.push(monthKey(d));
+    const infos = await Promise.all(months.map(shopTarget));
+    const items = [].concat(...infos.map((x) => commissionJobs(jobs, x.month, x.hitDate)));
+    const pics = Array.from(new Set(picList().concat(items.map((x) => x.job.pic))));
     const rows = pics
       .map((pic) => {
-        const m = bySales[pic] || {};
-        const sales = Object.values(m).reduce((a, b) => a + b, 0);
-        const com = Object.values(m).reduce((a, v) => a + commissionFor(v), 0);
-        const hit = Object.values(m).filter((v) => v >= target).length;
-        return { pic, sales, com, hit, months: Object.keys(m).length };
+        const list = items.filter((x) => x.job.pic === pic);
+        return { pic, n: list.length, sales: kpRound(list.reduce((a, x) => a + x.price, 0)), com: kpRound(list.reduce((a, x) => a + x.com, 0)) };
       })
-      .sort((a, b) => b.sales - a.sales);
-    const total = rows.reduce((a, r) => a + r.com, 0);
+      .sort((a, b) => b.com - a.com || b.n - a.n);
+    const total = kpRound(rows.reduce((a, r) => a + r.com, 0));
+    const monthLine = (x) => {
+      const pct = x.target ? Math.min(100, Math.round((x.total / x.target) * 100)) : 100;
+      return `<tr><td>${esc(kpMonthLabel(x.month))}</td><td class="num">${money(x.total)}</td><td>${
+        !x.ok
+          ? '<span class="muted">Kutipan belum aktif</span>'
+          : x.hitDate
+            ? `<span class="w-ok">✅ ${fmtDate(x.hitDate + 'T12:00:00', false)}</span>`
+            : `<div class="target-bar sm"><span style="width:${pct}%"></span></div><span class="small muted">${pct}%</span>`
+      }</td></tr>`;
+    };
     return `<div class="card">
       <h3>💰 Komisen technician</h3>
-      <p class="small muted">${esc(commissionRule())}. Jualan = harga akhir job yang diambil, ikut PIC.${
-        single ? '' : ' Tempoh ini merangkumi lebih dari satu bulan — sasaran dikira bagi setiap bulan.'
-      }</p>
-      <table class="tbl"><thead><tr><th>PIC</th><th class="num">Jualan</th>${
-        single ? '<th>Sasaran</th>' : '<th class="num">Bulan capai sasaran</th>'
-      }<th class="num">Komisen</th></tr></thead><tbody>${rows
-        .map((r) => {
-          const pct = target ? Math.min(100, Math.round((r.sales / target) * 100)) : 0;
-          return `<tr><td>${esc(r.pic)}</td><td class="num">${money(r.sales)}</td>${
-            single
-              ? `<td><div class="target-bar sm"><span style="width:${pct}%"></span></div><span class="small ${r.sales >= target ? 'w-ok' : 'muted'}">${pct}%</span></td>`
-              : `<td class="num">${r.hit} / ${r.months}</td>`
-          }<td class="num"><strong>${money(r.com)}</strong></td></tr>`;
-        })
-        .join('')}</tbody><tfoot><tr><td colspan="${single ? 3 : 3}"><strong>Jumlah komisen</strong></td><td class="num"><strong>${money(total)}</strong></td></tr></tfoot></table>
+      <p class="small muted">${esc(commissionRule())}.</p>
+      <table class="tbl"><thead><tr><th>Bulan</th><th class="num">Kutipan kedai</th><th>Capai ${money(settings.commissionTarget)} pada</th></tr></thead><tbody>${infos
+        .map(monthLine)
+        .join('')}</tbody></table>
+      <table class="tbl" style="margin-top:12px"><thead><tr><th>PIC</th><th class="num">Phone layak</th><th class="num">Jualan layak</th><th class="num">Komisen</th></tr></thead><tbody>${rows
+        .map((r) => `<tr><td>${esc(r.pic)}</td><td class="num">${r.n}</td><td class="num">${money(r.sales)}</td><td class="num"><strong>${money(r.com)}</strong></td></tr>`)
+        .join('')}</tbody><tfoot><tr><td colspan="3"><strong>Jumlah komisen</strong></td><td class="num"><strong>${money(total)}</strong></td></tr></tfoot></table>
+      ${
+        items.length
+          ? `<details class="table-view"><summary class="small">Senarai phone yang dikira (${items.length})</summary><table class="tbl"><thead><tr><th>Tarikh bayar</th><th>No. resit</th><th>PIC</th><th class="num">Harga</th><th class="num">Komisen</th></tr></thead><tbody>${items
+              .map(
+                (x) =>
+                  `<tr><td>${fmtDate(x.at, false)}</td><td><a href="#/job/${encodeURIComponent(x.job.id)}">${esc(x.job.id)}</a></td><td>${esc(x.job.pic)}</td><td class="num">${money(x.price)}</td><td class="num">${money(x.com)}</td></tr>`
+              )
+              .join('')}</tbody></table></details>`
+          : ''
+      }
     </div>`;
   }
 
@@ -2728,6 +2755,8 @@
       ['hari', 'Hari ini'], ['minggu', 'Minggu ini'], ['bulan', 'Bulan ini'], ['bulan_lepas', 'Bulan lepas'], ['tahun', 'Tahun ini'], ['pilih', 'Pilih tarikh…'],
     ];
     const rangeText = `${fmtDate(start.toISOString(), false)} – ${fmtDate(new Date(end.getTime() - 1).toISOString(), false)}`;
+    const comHtml = await commissionCard(jobs, start, end);
+    if (currentView !== 'laporan') return;
     const staffRows = Object.entries(r.staff).sort((a, b) => b[1].received + b[1].pickups - (a[1].received + a[1].pickups));
 
     app.innerHTML = `
@@ -2765,7 +2794,7 @@
           <div class="card"><h3>Device diterima ikut jenama</h3>${rankedBars(r.brands, (v) => v + ' unit')}</div>
         </div>
 
-        ${commissionCard(jobs, start, end)}
+        ${comHtml}
 
         <div class="card">
           <h3>Prestasi PIC repair</h3>
@@ -2927,12 +2956,9 @@
             <label>Slogan (jalur atas)<input name="slogan" value="${esc(settings.slogan)}"></label>
           </div>
           <div class="grid2">
-            <label>💰 Sasaran komisen sebulan (RM)<input name="commissionTarget" type="number" min="0" step="1" value="${esc(settings.commissionTarget)}"></label>
-            <label>Kadar komisen (%)<input name="commissionRate" type="number" min="0" max="100" step="0.1" value="${esc(settings.commissionRate)}"></label>
-            <label>Cara kira komisen<select name="commissionMode">
-              <option value="lebihan" ${settings.commissionMode !== 'semua' ? 'selected' : ''}>Atas jualan melebihi sasaran sahaja</option>
-              <option value="semua" ${settings.commissionMode === 'semua' ? 'selected' : ''}>Atas semua jualan (bila sasaran dicapai)</option>
-            </select></label>
+            <label>💰 Sasaran kutipan kedai sebulan (RM)<input name="commissionTarget" type="number" min="0" step="1" value="${esc(settings.commissionTarget)}"></label>
+            <label>Kadar komisen setiap phone (%)<input name="commissionRate" type="number" min="0" max="100" step="0.1" value="${esc(settings.commissionRate)}"></label>
+            <p class="small muted" style="margin-top:-4px">Bila kutipan kedai bulan itu (Jumlah di halaman Kutipan) capai sasaran, setiap phone yang dibayar pada hari itu dan selepasnya: PIC dapat kadar ini daripada harga akhir.</p>
             <label class="check"><input type="checkbox" name="showTargetToTech" ${settings.showTargetToTech !== false ? 'checked' : ''}><span>Tunjuk progres sasaran kepada technician (Kerja saya)</span></label>
           </div>
           <div class="grid2">
@@ -3041,7 +3067,6 @@
         reviewMsg: fd.get('reviewMsg').trim() || DEFAULT_SETTINGS.reviewMsg,
         commissionTarget: num(fd.get('commissionTarget')) === '' ? 0 : num(fd.get('commissionTarget')),
         commissionRate: num(fd.get('commissionRate')) === '' ? 0 : num(fd.get('commissionRate')),
-        commissionMode: fd.get('commissionMode') === 'semua' ? 'semua' : 'lebihan',
         showTargetToTech: !!fd.get('showTargetToTech'),
       };
       try {
@@ -3220,7 +3245,7 @@
   /* ---------------- start ---------------- */
   /* ---------- semakan versi: pastikan semua telefon guna versi terbaru ----------
      Bila kemaskini app: naikkan APP_VERSION, version.json dan ?v= dalam index.html/resit.html */
-  const APP_VERSION = '25';
+  const APP_VERSION = '26';
 
   async function latestVersion() {
     try {
