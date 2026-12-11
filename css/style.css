@@ -616,3 +616,4 @@ code { background: #f1f1ec; border-radius: 4px; padding: 0 4px; font-size: .92em
   .kpp-box .kpp-notes { display: block; border: 0; min-height: 36px; }
   .kpp-quote { text-align: center; font-weight: 700; letter-spacing: .12em; margin: 8px 0 0; font-size: 10px; text-transform: uppercase; }
 }
+.tbl td.num, .tbl th.num { white-space: nowrap; }
