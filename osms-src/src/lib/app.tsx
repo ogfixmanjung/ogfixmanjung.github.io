@@ -3,6 +3,7 @@
 import type { Session } from '@supabase/supabase-js';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { errorKey } from './errors';
+import { klToday, OPEN_STATUSES } from './format';
 import { messages, type Lang, type MessageKey } from './messages';
 import { isConfigured, sb } from './supabase';
 import type { Branch, DirectoryEntry, RefItem, Responsibility, Settings, Staff, StaffDepartment } from './types';
@@ -52,6 +53,9 @@ interface AppState {
   staffName: (id: string | null | undefined) => string;
   refName: (item: RefItem | undefined | null) => string;
   unread: number;
+  /** Nombor merah pada menu, ikut href (contoh '/tasks/': 3) */
+  badges: Record<string, number>;
+  /** Muat semula notifikasi belum dibaca + nombor merah menu */
   refreshUnread: () => Promise<void>;
 }
 
@@ -89,6 +93,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<Theme>('system');
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [unread, setUnread] = useState(0);
+  const [badges, setBadges] = useState<Record<string, number>>({});
+  const meRef = useRef<Staff | null>(null);
   const toastId = useRef(0);
 
   const t = useCallback(
@@ -146,13 +152,51 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const refreshUnread = useCallback(async () => {
     if (!isConfigured()) return;
-    const { count } = await sb().from('notifications').select('id', { count: 'exact', head: true }).is('read_at', null);
+    const c = sb();
+    const { count } = await c.from('notifications').select('id', { count: 'exact', head: true }).is('read_at', null);
     setUnread(count || 0);
+
+    // Nombor merah menu: perkara yang perlu tindakan pengguna ini
+    const m = meRef.current;
+    if (!m) return;
+    const today = klToday();
+    const owner = m.role === 'owner';
+    const manager = owner || m.role === 'supervisor';
+    const resp = (r: Responsibility) => owner || !!m.responsibilities?.includes(r);
+    const num = async (q: PromiseLike<{ count: number | null; error: unknown }>) => {
+      const r = await q;
+      return r.error ? 0 : r.count || 0;
+    };
+    const head = { count: 'exact' as const, head: true };
+    let follow = c.from('task_followups').select('id', head).eq('status', 'open').lte('follow_up_date', today);
+    if (!owner) follow = follow.eq('staff_id', m.id);
+    // Pemilik: menunggu kelulusan. Staf bertanggungjawab: dipulangkan untuk dibetulkan.
+    const opsStatus = owner ? 'pending_approval' : 'rejected';
+    const zero = Promise.resolve(0);
+    const [tasks, approvals, followups, rosters, reports, runs] = await Promise.all([
+      num(
+        c
+          .from('tasks')
+          .select('id', head)
+          .eq('assignee_id', m.id)
+          .lte('assigned_date', today)
+          .eq('excused', false)
+          .in('status', [...OPEN_STATUSES]),
+      ),
+      manager ? num(c.from('tasks').select('id', head).eq('status', 'pending_review').neq('assignee_id', m.id)) : zero,
+      num(follow),
+      resp('roster') ? num(c.from('rosters').select('id', head).eq('status', opsStatus)) : zero,
+      resp('supplier') ? num(c.from('supplier_reports').select('id', head).eq('status', opsStatus)) : zero,
+      resp('payroll') ? num(c.from('payroll_runs').select('id', head).eq('status', opsStatus)) : zero,
+    ]);
+    setBadges({ '/tasks/': tasks, '/approvals/': approvals, '/followups/': followups, '/roster/': rosters, '/suppliers/': reports, '/payroll/': runs });
   }, []);
 
   const loadMe = useCallback(
     async (s: Session | null) => {
       if (!s) {
+        meRef.current = null;
+        setBadges({});
         setMe(null);
         setMeError(false);
         return;
@@ -165,6 +209,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       const { data } = await c.from('staff').select('*').eq('id', id).single();
+      meRef.current = (data as Staff) || null;
       setMe((data as Staff) || null);
       setMeError(!data);
       if (data) {
@@ -256,6 +301,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(async () => {
     await sb().auth.signOut();
+    meRef.current = null;
+    setBadges({});
     setMe(null);
     setRefs(EMPTY_REFS);
   }, []);
@@ -292,9 +339,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       },
       refName: (item) => (item ? (lang === 'en' && item.name_en ? item.name_en : item.name) : '—'),
       unread,
+      badges,
       refreshUnread,
     };
-  }, [ready, configured, session, me, meError, settings, refs, lang, theme, t, setLang, setTheme, reloadMe, reloadRefs, toast, toastError, signOut, unread, refreshUnread, loadSettings]);
+  }, [ready, configured, session, me, meError, settings, refs, lang, theme, t, setLang, setTheme, reloadMe, reloadRefs, toast, toastError, signOut, unread, badges, refreshUnread, loadSettings]);
 
   return (
     <Ctx.Provider value={value}>

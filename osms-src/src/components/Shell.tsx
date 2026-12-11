@@ -17,21 +17,20 @@ interface NavItem {
   key: MessageKey;
   icon: typeof LayoutDashboard;
   show: 'all' | 'manager' | 'owner' | Responsibility;
-  mobile?: boolean;
 }
 
 const NAV: NavItem[] = [
-  { href: '/', key: 'nav.dashboard', icon: LayoutDashboard, show: 'all', mobile: true },
-  { href: '/tasks/', key: 'nav.tasks', icon: ClipboardList, show: 'all', mobile: true },
+  { href: '/', key: 'nav.dashboard', icon: LayoutDashboard, show: 'all' },
+  { href: '/tasks/', key: 'nav.tasks', icon: ClipboardList, show: 'all' },
   { href: '/followups/', key: 'nav.followups', icon: ListChecks, show: 'all' },
-  { href: '/approvals/', key: 'nav.approvals', icon: CheckCheck, show: 'manager', mobile: true },
+  { href: '/approvals/', key: 'nav.approvals', icon: CheckCheck, show: 'manager' },
   { href: '/roster/', key: 'nav.roster', icon: CalendarDays, show: 'all' },
   { href: '/suppliers/', key: 'nav.suppliers', icon: Truck, show: 'supplier' },
   { href: '/payroll/', key: 'nav.payroll', icon: Wallet, show: 'payroll' },
   { href: '/kpi/', key: 'nav.kpi', icon: Gauge, show: 'all' },
   { href: '/templates/', key: 'nav.templates', icon: Repeat, show: 'manager' },
   { href: '/staff/', key: 'nav.staff', icon: Users, show: 'manager' },
-  { href: '/notifications/', key: 'nav.notifications', icon: Bell, show: 'all', mobile: true },
+  { href: '/notifications/', key: 'nav.notifications', icon: Bell, show: 'all' },
   { href: '/settings/', key: 'nav.settings', icon: Settings, show: 'owner' },
   { href: '/profile/', key: 'nav.profile', icon: User, show: 'all' },
 ];
@@ -117,7 +116,7 @@ export function AuthFrame({ children }: { children: ReactNode }) {
 }
 
 function AppLayout({ children }: { children: ReactNode }) {
-  const { me, t, isManager, isOwner, hasResp, unread, signOut, theme, setTheme, settings } = useApp();
+  const { me, t, isManager, isOwner, hasResp, unread, badges, refreshUnread, signOut, theme, setTheme, settings } = useApp();
   const pathname = norm(usePathname() || '/');
   const [open, setOpen] = useState(false);
   const items = NAV.filter(
@@ -134,6 +133,25 @@ function AppLayout({ children }: { children: ReactNode }) {
   const labelFor = (n: NavItem) => (n.href === '/tasks/' && !isManager ? t('nav.myTasks') : t(n.key));
 
   useEffect(() => setOpen(false), [pathname]);
+  // Kemas kini nombor merah setiap kali tukar halaman
+  useEffect(() => {
+    refreshUnread();
+  }, [pathname, refreshUnread]);
+
+  const badgeFor = (href: string) => (href === '/notifications/' ? unread : badges[href] || 0);
+
+  // Bar bawah telefon: ikut kerja pengguna. Selebihnya dalam "Lagi".
+  const modules = (['/roster/', '/suppliers/', '/payroll/'] as const).filter((h) =>
+    hasResp(h === '/roster/' ? 'roster' : h === '/suppliers/' ? 'supplier' : 'payroll'),
+  );
+  const mobileHrefs = isManager
+    ? ['/', '/tasks/', '/approvals/', '/staff/']
+    : modules.length
+      ? ['/', '/tasks/', ...modules]
+      : ['/', '/tasks/', '/followups/', '/roster/'];
+  const mobileItems = mobileHrefs.map((h) => items.find((n) => n.href === h)).filter((n): n is NavItem => !!n);
+  const moreActive = !!current && !mobileHrefs.includes(current.href);
+  const moreBadge = items.some((n) => !mobileHrefs.includes(n.href) && n.href !== '/notifications/' && badgeFor(n.href) > 0);
 
   const isDark = typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
 
@@ -153,8 +171,8 @@ function AppLayout({ children }: { children: ReactNode }) {
         >
           <n.icon className="size-[18px]" aria-hidden />
           <span className="flex-1">{labelFor(n)}</span>
-          {n.href === '/notifications/' && unread > 0 && (
-            <span className={cx('rounded-full px-1.5 text-xs font-semibold', active(n.href) ? 'bg-white/25' : 'bg-red-500 text-white')}>{unread}</span>
+          {badgeFor(n.href) > 0 && (
+            <span className={cx('min-w-5 rounded-full px-1.5 text-center text-xs font-semibold', active(n.href) ? 'bg-white text-red-600' : 'bg-red-500 text-white')}>{badgeFor(n.href)}</span>
           )}
         </Link>
       ))}
@@ -217,9 +235,6 @@ function AppLayout({ children }: { children: ReactNode }) {
             <Bell className="size-5" />
             {unread > 0 && <span className="absolute top-1 right-1 min-w-4 rounded-full bg-red-500 px-1 text-center text-[10px] leading-4 font-semibold text-white">{unread}</span>}
           </Link>
-          <button onClick={() => setOpen(true)} className="rounded-full p-2 text-neutral-700 dark:text-neutral-300" aria-label={t('nav.more')}>
-            <Menu className="size-5" />
-          </button>
         </div>
       </header>
 
@@ -246,23 +261,35 @@ function AppLayout({ children }: { children: ReactNode }) {
 
       {/* Navigasi bawah mudah alih */}
       <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-neutral-200/80 bg-white/85 backdrop-blur-xl lg:hidden dark:border-neutral-800 dark:bg-neutral-950/85">
-        <div className="mx-auto flex max-w-md justify-around">
-          {items
-            .filter((n) => n.mobile)
-            .map((n) => (
-              <Link
-                key={n.href}
-                href={n.href}
-                aria-current={active(n.href) ? 'page' : undefined}
-                className={cx('relative flex flex-1 flex-col items-center gap-0.5 py-1.5 text-[11px]', active(n.href) ? 'font-semibold text-brand-600 dark:text-brand-300' : 'font-medium text-neutral-500')}
-              >
-                <span className={cx('flex h-7 w-12 items-center justify-center rounded-full transition', active(n.href) && 'bg-brand-500 text-white')}>
-                  <n.icon className="size-[20px]" aria-hidden />
-                </span>
-                {labelFor(n)}
-                {n.href === '/notifications/' && unread > 0 && <span className="absolute top-1 right-[calc(50%-18px)] size-2 rounded-full bg-red-500" />}
-              </Link>
-            ))}
+        <div className="mx-auto flex max-w-lg justify-around">
+          {mobileItems.map((n) => (
+            <Link
+              key={n.href}
+              href={n.href}
+              aria-current={active(n.href) ? 'page' : undefined}
+              className={cx('flex min-w-0 flex-1 flex-col items-center gap-0.5 py-1.5 text-[11px]', active(n.href) ? 'font-semibold text-brand-600 dark:text-brand-300' : 'font-medium text-neutral-500')}
+            >
+              <span className={cx('relative flex h-7 w-12 items-center justify-center rounded-full transition', active(n.href) && 'bg-brand-500 text-white')}>
+                <n.icon className="size-[20px]" aria-hidden />
+                {badgeFor(n.href) > 0 && (
+                  <span className="absolute -top-1 right-0.5 min-w-4 rounded-full bg-red-500 px-1 text-center text-[10px] leading-4 font-semibold text-white ring-2 ring-white dark:ring-neutral-950">
+                    {badgeFor(n.href)}
+                  </span>
+                )}
+              </span>
+              <span className="max-w-full truncate">{n.href === '/tasks/' ? t('nav.tasks') : labelFor(n)}</span>
+            </Link>
+          ))}
+          <button
+            onClick={() => setOpen(true)}
+            className={cx('flex min-w-0 flex-1 flex-col items-center gap-0.5 py-1.5 text-[11px]', moreActive ? 'font-semibold text-brand-600 dark:text-brand-300' : 'font-medium text-neutral-500')}
+          >
+            <span className={cx('relative flex h-7 w-12 items-center justify-center rounded-full transition', moreActive && 'bg-brand-500 text-white')}>
+              <Menu className="size-[20px]" aria-hidden />
+              {moreBadge && <span className="absolute top-0 right-2 size-2.5 rounded-full bg-red-500 ring-2 ring-white dark:ring-neutral-950" />}
+            </span>
+            {t('nav.more')}
+          </button>
         </div>
       </nav>
     </div>
