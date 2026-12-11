@@ -49,6 +49,7 @@
   let ready = false;
   let currentView = '';
   let listRefresh = null;
+  let viewCleanup = null; // dipanggil bila tukar halaman (cth. berhenti dengar data live)
 
   /* ---------------- util ---------------- */
   const $ = (sel, root = document) => root.querySelector(sel);
@@ -691,6 +692,12 @@
   async function route() {
     if (window.ReceiptExport) ReceiptExport.close();
     if (window.PhotoViewer) PhotoViewer.close();
+    if (viewCleanup) {
+      try {
+        viewCleanup();
+      } catch (e) {}
+      viewCleanup = null;
+    }
     if (!ready) return;
     const hash = location.hash.replace(/^#\/?/, '');
     const [path, query] = hash.split('?');
@@ -708,6 +715,7 @@
       if (parts[0] === 'tetapan') return await viewSettings();
       if (parts[0] === 'laporan') return await viewReport();
       if (parts[0] === 'saya') return await viewMine();
+      if (parts[0] === 'kutipan') return await viewKutipan();
       app.innerHTML = '<p>Halaman tidak dijumpai.</p>';
     } catch (err) {
       console.error(err);
@@ -1923,6 +1931,389 @@
     });
   }
 
+  /* ---------------- kutipan harian (rekod kutipan sebulan) ---------------- */
+  const KP_FIELDS = [
+    ['cash', 'Cash'],
+    ['qr', 'QR'],
+    ['tng', 'QR TNG'],
+    ['transfer', 'Transfer'],
+    ['card', 'Card'],
+  ];
+  const KP_LABELS = { cash: 'Cash', qr: 'QR', tng: 'QR TNG', transfer: 'Transfer', card: 'Card', niagawan: 'Total Niagawan', note: 'Nota' };
+  const BULAN = ['Januari', 'Februari', 'Mac', 'April', 'Mei', 'Jun', 'Julai', 'Ogos', 'September', 'Oktober', 'November', 'Disember'];
+  const HARI = ['Ahad', 'Isnin', 'Selasa', 'Rabu', 'Khamis', 'Jumaat', 'Sabtu'];
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const ymd = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  let kpMonth = '';
+  let kpDate = '';
+
+  const kpHas = (v) => v !== '' && v != null && !isNaN(Number(v));
+  const kpSum = (d) => KP_FIELDS.reduce((s, [k]) => s + (d && kpHas(d[k]) ? Number(d[k]) : 0), 0);
+  const kpFilled = (d) => !!d && (KP_FIELDS.some(([k]) => kpHas(d[k])) || kpHas(d.niagawan));
+  const kpRound = (n) => Math.round(n * 100) / 100;
+  const kpDiff = (d) => (d && kpHas(d.niagawan) ? kpRound(kpSum(d) - Number(d.niagawan)) : null);
+  const kpN = (v) => (kpHas(v) ? Number(v).toLocaleString('en-MY', { maximumFractionDigits: 2 }) : '');
+  const kpDiffHtml = (diff) =>
+    diff == null ? '' : diff === 0 ? '<span class="kp-ok">✓ 0</span>' : `<span class="kp-bad">${diff > 0 ? '+' : '−'}${kpN(Math.abs(diff))}</span>`;
+  function kpMonthLabel(month) {
+    const [y, m] = month.split('-').map(Number);
+    return `${BULAN[m - 1]} ${y}`;
+  }
+  function kpShift(month, delta) {
+    const [y, m] = month.split('-').map(Number);
+    const d = new Date(y, m - 1 + delta, 1);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
+  }
+  function kpTotals(days) {
+    const t = { cash: 0, qr: 0, tng: 0, transfer: 0, card: 0, total: 0, niagawan: 0, diff: 0, filled: 0, diffDays: 0 };
+    days.forEach((d) => {
+      if (!kpFilled(d)) return;
+      t.filled++;
+      KP_FIELDS.forEach(([k]) => (t[k] += kpHas(d[k]) ? Number(d[k]) : 0));
+      t.total += kpSum(d);
+      if (kpHas(d.niagawan)) t.niagawan += Number(d.niagawan);
+      const df = kpDiff(d);
+      if (df != null) {
+        t.diff += df;
+        if (df !== 0) t.diffDays++;
+      }
+    });
+    Object.keys(t).forEach((k) => (t[k] = kpRound(t[k])));
+    return t;
+  }
+
+  async function viewKutipan() {
+    const today = ymd(new Date());
+    if (!kpMonth) kpMonth = today.slice(0, 7);
+    if (!kpDate || kpDate.slice(0, 7) !== kpMonth) kpDate = kpMonth === today.slice(0, 7) ? today : kpMonth + '-01';
+    const owner = canEditSettings();
+    let data = { days: [], sah: null };
+    const byDate = () => new Map(data.days.map((d) => [d.date, d]));
+
+    app.innerHTML = `
+      <section class="hero hero-sm kp-screen">
+        <div>
+          <div class="eyebrow">Rekod kutipan harian</div>
+          <h1>💰 Kutipan</h1>
+          <p class="muted">Isi kutipan setiap hari sebelum tutup kedai. Jumlah, beza dengan Niagawan dan ringkasan sebulan dikira sendiri.</p>
+        </div>
+        <div class="kp-month">
+          <button type="button" class="btn" id="kpPrev" aria-label="Bulan sebelum">‹</button>
+          <strong id="kpMonthLbl">${esc(kpMonthLabel(kpMonth))}</strong>
+          <button type="button" class="btn" id="kpNext" aria-label="Bulan seterusnya">›</button>
+        </div>
+      </section>
+      <div class="kp-screen" id="kpLock"></div>
+      <div class="kp-layout kp-screen">
+        <section class="card kp-form-card">
+          <h2>Isi kutipan</h2>
+          <form id="kpForm" autocomplete="off">
+            <label>Tarikh<input type="date" name="date" id="kpDateIn" max="${today}" value="${esc(kpDate)}" required></label>
+            <div class="kp-inputs">
+              ${KP_FIELDS.map(([k, l]) => `<label>${l} (RM)<input name="${k}" type="number" inputmode="decimal" min="0" step="0.01"></label>`).join('')}
+              <label class="kp-niaga">Total Niagawan (RM)<input name="niagawan" type="number" inputmode="decimal" min="0" step="0.01"></label>
+            </div>
+            <div class="kp-live" id="kpLive"></div>
+            <label>Nota <span class="muted small">(contoh: sebab ada beza)</span><textarea name="note" rows="2"></textarea></label>
+            <div class="form-error" id="kpErr" hidden></div>
+            <button class="btn primary block" type="submit" id="kpSave">Simpan</button>
+          </form>
+          <div id="kpLog"></div>
+        </section>
+        <section class="kp-side">
+          <div class="card">
+            <h2>Ringkasan ${esc(BULAN[Number(kpMonth.slice(5)) - 1])}</h2>
+            <div id="kpSum"></div>
+          </div>
+          <div class="card" id="kpSah"></div>
+        </section>
+      </div>
+      <section class="card kp-screen">
+        <div class="kp-table-head">
+          <h2>Jadual sebulan</h2>
+          <div class="btn-row">
+            <button type="button" class="btn small" id="kpPrint">🖨 Cetak / PDF</button>
+            <button type="button" class="btn small" id="kpCsv">📊 Eksport CSV (Excel)</button>
+          </div>
+        </div>
+        <p class="small muted">Tekan satu hari untuk isi atau ubah.</p>
+        <div class="kp-scroll" id="kpTable"><div class="empty">Memuatkan…</div></div>
+      </section>
+      <div class="kp-print" id="kpPrintBox"></div>`;
+
+    const form = $('#kpForm');
+    const locked = () => !!data.sah && !owner;
+    const vals = () => {
+      const fd = new FormData(form);
+      const o = {};
+      KP_FIELDS.forEach(([k]) => (o[k] = num(fd.get(k))));
+      o.niagawan = num(fd.get('niagawan'));
+      o.note = String(fd.get('note') || '').trim();
+      return o;
+    };
+    const drawLive = () => {
+      const v = vals();
+      const diff = kpDiff(v);
+      $('#kpLive').innerHTML = `<div><span class="muted">Jumlah</span><strong>${money(kpSum(v))}</strong></div>
+        <div><span class="muted">Beza dengan Niagawan</span><strong>${diff == null ? '<span class="muted">isi Niagawan</span>' : kpDiffHtml(diff)}</strong></div>`;
+    };
+    const fillForm = () => {
+      const d = byDate().get(kpDate) || {};
+      KP_FIELDS.concat([['niagawan']]).forEach(([k]) => (form.elements[k].value = kpHas(d[k]) ? d[k] : ''));
+      form.elements.note.value = d.note || '';
+      form.elements.date.value = kpDate;
+      $('#kpErr').hidden = true;
+      const dis = locked();
+      $$('input, textarea, button', form).forEach((el) => el.name !== 'date' && (el.disabled = dis));
+      $('#kpSave').textContent = kpFilled(d) ? 'Simpan perubahan' : 'Simpan';
+      drawLive();
+      const log = (d.log || []).slice().reverse();
+      $('#kpLog').innerHTML = log.length
+        ? `<details class="kp-log"><summary class="small">Log suntingan ${esc(fmtDate(kpDate + 'T12:00:00', false))} (${log.length})</summary><ul class="log">${log
+            .map(
+              (e) => `<li><div class="small"><strong>${esc(e.by || '-')}</strong> <span class="muted">· ${fmtDate(e.at)}</span></div>${
+                e.changes && e.changes.length
+                  ? `<ul class="log-changes">${e.changes
+                      .map((c) => `<li>${esc(c.f)}: ${c.from !== '' && c.from != null ? `<s>${esc(c.from)}</s> → ` : ''}${esc(c.to === '' ? '(kosong)' : c.to)}</li>`)
+                      .join('')}</ul>`
+                  : ''
+              }</li>`
+            )
+            .join('')}</ul><p class="small muted">Log tidak boleh dipadam atau diubah oleh staff.</p></details>`
+        : '';
+    };
+
+    const monthDays = () => {
+      const [y, m] = kpMonth.split('-').map(Number);
+      const n = new Date(y, m, 0).getDate();
+      return Array.from({ length: n }, (_, i) => {
+        const dt = new Date(y, m - 1, i + 1);
+        return { date: ymd(dt), day: i + 1, hari: HARI[dt.getDay()] };
+      });
+    };
+
+    const draw = () => {
+      if (currentView !== 'kutipan' || !$('#kpTable')) return;
+      const map = byDate();
+      const days = monthDays();
+      const t = kpTotals(data.days.filter((d) => d.month === kpMonth));
+      // kunci / status sah
+      $('#kpLock').innerHTML = data.sah
+        ? `<div class="notice kp-locked">🔒 Bulan ini telah <strong>disahkan</strong> oleh ${esc(data.sah.name || data.sah.by)} pada ${fmtDate(data.sah.at)}.${
+            owner ? ' Anda owner, jadi masih boleh ubah (semua perubahan direkod dalam log).' : ' Angka dikunci. Hubungi owner jika perlu dibetulkan.'
+          }</div>`
+        : '';
+      // ringkasan
+      const sumRow = (l, v, cls = '') => `<div class="kp-sum-row ${cls}"><span>${l}</span><strong>${v}</strong></div>`;
+      $('#kpSum').innerHTML =
+        KP_FIELDS.map(([k, l]) => sumRow('Jumlah ' + l, money(t[k]))).join('') +
+        sumRow('Jumlah keseluruhan', money(t.total), 'kp-sum-total') +
+        sumRow('Total Niagawan', money(t.niagawan)) +
+        sumRow('Beza (keseluruhan − Niagawan)', t.diff === 0 ? '<span class="kp-ok">✓ Sama</span>' : kpDiffHtml(t.diff), 'kp-sum-diff') +
+        `<p class="small muted kp-sum-meta">${t.filled} / ${days.length} hari diisi${t.diffDays ? ` · <span class="kp-bad">${t.diffDays} hari ada beza</span>` : ''}</p>`;
+      // sahkan
+      $('#kpSah').innerHTML = `<h3>Disahkan oleh</h3>${
+        data.sah
+          ? `<p class="kp-sah-ok">✅ <strong>${esc(data.sah.name || data.sah.by)}</strong><br><span class="small muted">${fmtDate(data.sah.at)}</span></p>${
+              owner ? '<button type="button" class="btn small" id="kpUnlock">🔓 Buka kunci</button>' : ''
+            }`
+          : `<p class="small muted">Belum disahkan.${owner ? ' Semak jadual, kemudian sahkan. Selepas disahkan, staff tidak boleh ubah angka bulan ini.' : ' Owner akan sahkan selepas semak.'}</p>${
+              owner ? '<button type="button" class="btn primary block" id="kpVerify">✔ Sahkan bulan ini</button>' : ''
+            }`
+      }`;
+      // jadual
+      const head = `<tr><th class="kp-d">Tarikh</th>${KP_FIELDS.map(([, l]) => `<th>${l}</th>`).join('')}<th>Jumlah</th><th>Niagawan</th><th>Beza</th></tr>`;
+      const rows = days
+        .map((x) => {
+          const d = map.get(x.date);
+          const future = x.date > today;
+          const cls = [x.date === kpDate ? 'sel' : '', future ? 'future' : '', d && kpFilled(d) ? '' : 'blank'].join(' ');
+          return `<tr class="${cls}" data-date="${x.date}"${future ? '' : ' tabindex="0"'}>
+            <td class="kp-d"><strong>${x.day}</strong> <span class="muted">${x.hari.slice(0, 3)}</span>${d && d.note ? ' <span title="Ada nota">📝</span>' : ''}</td>
+            ${KP_FIELDS.map(([k]) => `<td>${kpN(d && d[k])}</td>`).join('')}
+            <td class="kp-tot">${d && kpFilled(d) ? kpN(kpSum(d)) : ''}</td>
+            <td>${kpN(d && d.niagawan)}</td>
+            <td>${kpDiffHtml(kpDiff(d))}</td>
+          </tr>`;
+        })
+        .join('');
+      const foot = `<tr><td class="kp-d">Jumlah</td>${KP_FIELDS.map(([k]) => `<td>${kpN(t[k])}</td>`).join('')}<td class="kp-tot">${kpN(t.total)}</td><td>${kpN(t.niagawan)}</td><td>${
+        t.filled ? kpDiffHtml(t.diff) : ''
+      }</td></tr>`;
+      $('#kpTable').innerHTML = `<table class="kp-table"><thead>${head}</thead><tbody>${rows}</tbody><tfoot>${foot}</tfoot></table>`;
+      // versi cetak (ikut borang kertas)
+      const notes = days.filter((x) => map.get(x.date) && map.get(x.date).note).map((x) => `${x.day} hb: ${map.get(x.date).note}`);
+      $('#kpPrintBox').innerHTML = `
+        <div class="kpp-head">${OGFIX_LOGO('wordmark')}<h1>Rekod Kutipan Harian</h1><div class="kpp-sub">Sebulan · Cash &amp; QR / Transfer / Card / Total Niagawan</div>
+          <div class="kpp-meta"><span>Bulan: <b>${esc(BULAN[Number(kpMonth.slice(5)) - 1].toUpperCase())}</b></span><span>Tahun: <b>${kpMonth.slice(0, 4)}</b></span></div></div>
+        <table class="kpp-table"><thead><tr><th>Tarikh</th><th>Hari</th>${KP_FIELDS.map(([, l]) => `<th>${l} (RM)</th>`).join('')}<th>Jumlah (RM)</th><th>Total Niagawan (RM)</th><th>Beza</th></tr></thead>
+          <tbody>${days
+            .map((x) => {
+              const d = map.get(x.date);
+              const df = kpDiff(d);
+              return `<tr><td>${x.day}</td><td>${x.hari.toUpperCase()}</td>${KP_FIELDS.map(([k]) => `<td>${kpN(d && d[k])}</td>`).join('')}<td>${
+                d && kpFilled(d) ? kpN(kpSum(d)) : ''
+              }</td><td>${kpN(d && d.niagawan)}</td><td>${df == null ? '' : df === 0 ? '0' : (df > 0 ? '+' : '−') + kpN(Math.abs(df))}</td></tr>`;
+            })
+            .join('')}</tbody>
+          <tfoot><tr><td colspan="2">Jumlah sebulan (RM)</td>${KP_FIELDS.map(([k]) => `<td>${kpN(t[k])}</td>`).join('')}<td>${kpN(t.total)}</td><td>${kpN(t.niagawan)}</td><td>${
+            t.diff === 0 ? '0' : (t.diff > 0 ? '+' : '−') + kpN(Math.abs(t.diff))
+          }</td></tr></tfoot></table>
+        <div class="kpp-bottom">
+          <div class="kpp-box"><h3>Ringkasan sebulan</h3>${KP_FIELDS.map(([k, l]) => `<div><span>Jumlah ${l} (RM)</span><b>${kpN(t[k]) || '0'}</b></div>`).join('')}
+            <div><span>Jumlah keseluruhan (RM)</span><b>${kpN(t.total) || '0'}</b></div><div class="kpp-hl"><span>Total Niagawan (RM)</span><b>${kpN(t.niagawan) || '0'}</b></div></div>
+          <div class="kpp-col">
+            <div class="kpp-box"><h3>Disahkan oleh</h3><div><span>Nama</span><b>${data.sah ? esc(data.sah.name || data.sah.by) : ''}</b></div><div><span>Tandatangan</span><b></b></div><div><span>Tarikh</span><b>${
+              data.sah ? fmtDate(data.sah.at, false) : ''
+            }</b></div></div>
+            <div class="kpp-box"><h3>Nota</h3><div class="kpp-notes">${notes.map((n) => esc(n)).join('<br>')}</div></div>
+          </div>
+        </div>
+        <p class="kpp-quote">“ Setiap sen dikira, setiap hari penting. ”</p>`;
+      fillForm();
+    };
+
+    // ---- muat data (live dalam mod cloud) ----
+    const month = kpMonth;
+    const apply = (d) => {
+      if (currentView !== 'kutipan' || month !== kpMonth) return;
+      data = d;
+      draw();
+    };
+    try {
+      apply(await DB.kutipanMonth(month));
+    } catch (ex) {
+      if (ex && ex.code === 'permission-denied') {
+        app.innerHTML = `<div class="card"><h2>💰 Kutipan</h2><p>Halaman Kutipan belum diaktifkan dalam database.</p><p class="small muted">${
+          owner ? 'Owner: kemas kini Firestore Rules di Firebase Console (rujuk arahan yang diberi), kemudian muat semula app.' : 'Minta owner kemas kini tetapan database (Firestore Rules).'
+        }</p></div>`;
+        return;
+      }
+      throw ex;
+    }
+    if (currentView !== 'kutipan') return;
+    if (DB.watchKutipan) viewCleanup = DB.watchKutipan(month, apply);
+
+    const goMonth = (m) => {
+      kpMonth = m;
+      kpDate = '';
+      route();
+    };
+    $('#kpPrev').addEventListener('click', () => goMonth(kpShift(kpMonth, -1)));
+    $('#kpNext').addEventListener('click', () => goMonth(kpShift(kpMonth, 1)));
+    $('#kpDateIn').addEventListener('change', (e) => {
+      const v = e.target.value;
+      if (!v) return;
+      if (v > today) {
+        e.target.value = kpDate;
+        return toast('Tidak boleh isi untuk tarikh akan datang');
+      }
+      kpDate = v;
+      if (v.slice(0, 7) !== kpMonth) {
+        kpMonth = v.slice(0, 7);
+        return route();
+      }
+      draw();
+    });
+    form.addEventListener('input', (e) => e.target.name !== 'date' && drawLive());
+    $('#kpTable').addEventListener('click', (e) => {
+      const tr = e.target.closest('tr[data-date]');
+      if (!tr || tr.classList.contains('future')) return;
+      kpDate = tr.dataset.date;
+      draw();
+      $('.kp-form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    $('#kpTable').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target.matches('tr[data-date]')) e.target.click();
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const err = $('#kpErr');
+      err.hidden = true;
+      if (locked()) return;
+      const v = vals();
+      if (![...KP_FIELDS.map(([k]) => k), 'niagawan'].some((k) => kpHas(v[k]))) {
+        err.textContent = 'Isi sekurang-kurangnya satu angka.';
+        err.hidden = false;
+        return;
+      }
+      const old = byDate().get(kpDate) || null;
+      const changes = [];
+      [...KP_FIELDS.map(([k]) => k), 'niagawan', 'note'].forEach((k) => {
+        const a = old && old[k] != null ? old[k] : '';
+        const b = v[k];
+        if (String(a) !== String(b)) changes.push({ f: KP_LABELS[k], from: a === '' ? '' : String(a), to: String(b) });
+      });
+      if (!changes.length) return toast('Tiada perubahan');
+      const doc = Object.assign({}, old || {}, v, { id: kpDate, date: kpDate, month: kpDate.slice(0, 7), updatedAt: new Date().toISOString() });
+      doc.log = ((old && old.log) || []).concat([{ at: doc.updatedAt, by: actor(), action: old ? 'ubah' : 'isi', changes }]);
+      const btn = $('#kpSave');
+      btn.disabled = true;
+      try {
+        const res = await DB.putKutipan(doc);
+        if (!DB.watchKutipan) data = await DB.kutipanMonth(kpMonth);
+        else data.days = data.days.filter((d) => d.id !== doc.id).concat([doc]);
+        draw();
+        savedToast(res, `Kutipan ${fmtDate(kpDate + 'T12:00:00', false)} disimpan`);
+      } catch (ex) {
+        err.textContent = 'Gagal simpan: ' + errMsg(ex);
+        err.hidden = false;
+      }
+      btn.disabled = locked();
+    });
+
+    $('#kpSah').addEventListener('click', async (e) => {
+      if (e.target.id === 'kpVerify') {
+        const t = kpTotals(data.days);
+        if (!confirm(`Sahkan kutipan ${kpMonthLabel(kpMonth)}?\n\nJumlah keseluruhan: ${money(t.total)}\nTotal Niagawan: ${money(t.niagawan)}\n\nSelepas disahkan, staff tidak boleh ubah angka bulan ini.`)) return;
+        const sah = { month: kpMonth, by: actor(), name: me() || actor() || 'Owner', at: new Date().toISOString(), total: t.total, niagawan: t.niagawan };
+        try {
+          await DB.setKutipanSah(kpMonth, sah);
+          data.sah = sah;
+          draw();
+          toast('Bulan ini telah disahkan');
+        } catch (ex) {
+          alert('Gagal sahkan: ' + errMsg(ex));
+        }
+      }
+      if (e.target.id === 'kpUnlock') {
+        if (!confirm(`Buka kunci ${kpMonthLabel(kpMonth)}? Staff akan boleh ubah angka semula dan bulan ini perlu disahkan sekali lagi.`)) return;
+        try {
+          await DB.setKutipanSah(kpMonth, null);
+          data.sah = null;
+          draw();
+          toast('Kunci dibuka');
+        } catch (ex) {
+          alert('Gagal buka kunci: ' + errMsg(ex));
+        }
+      }
+    });
+
+    $('#kpPrint').addEventListener('click', () => window.print());
+    $('#kpCsv').addEventListener('click', () => {
+      const cell = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+      const map = byDate();
+      const t = kpTotals(data.days);
+      const head = ['Tarikh', 'Hari', ...KP_FIELDS.map(([, l]) => l + ' (RM)'), 'Jumlah (RM)', 'Total Niagawan (RM)', 'Beza (RM)', 'Nota'];
+      const lines = monthDays().map((x) => {
+        const d = map.get(x.date);
+        const df = kpDiff(d);
+        return [x.date, x.hari, ...KP_FIELDS.map(([k]) => (d && kpHas(d[k]) ? d[k] : '')), d && kpFilled(d) ? kpSum(d) : '', d && kpHas(d.niagawan) ? d.niagawan : '', df == null ? '' : df, (d && d.note) || '']
+          .map(cell)
+          .join(',');
+      });
+      lines.push(['Jumlah sebulan', '', ...KP_FIELDS.map(([k]) => t[k]), t.total, t.niagawan, t.diff, data.sah ? 'Disahkan oleh ' + (data.sah.name || data.sah.by) : ''].map(cell).join(','));
+      const csv = '﻿' + [head.map(cell).join(',')].concat(lines).join('\r\n');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+      a.download = `ogfix-kutipan-${kpMonth}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => a.remove(), 1000);
+    });
+  }
+
   /* ---------------- claim waranti: cari job lama ---------------- */
   let claimQ = '';
 
@@ -2829,7 +3220,7 @@
   /* ---------------- start ---------------- */
   /* ---------- semakan versi: pastikan semua telefon guna versi terbaru ----------
      Bila kemaskini app: naikkan APP_VERSION, version.json dan ?v= dalam index.html/resit.html */
-  const APP_VERSION = '24';
+  const APP_VERSION = '25';
 
   async function latestVersion() {
     try {
