@@ -256,7 +256,7 @@
   /* Selepas simpan: papar butang besar untuk buka WhatsApp (satu tekan lagi).
      Simpan dahulu, baru buka WhatsApp, supaya status tidak hilang bila app
      ditutup / bertukar ke WhatsApp semasa masih menyimpan. */
-  function waPrompt({ title, info, phone, msg, btn, onClose }) {
+  function waPrompt({ title, info, phone, msg, btn, onClose, onWa }) {
     const ov = document.createElement('div');
     ov.className = 'modal wa-prompt';
     ov.innerHTML = `<div class="modal-box" role="dialog" aria-modal="true">
@@ -275,7 +275,10 @@
       if (onClose) onClose();
     };
     ov.addEventListener('click', (e) => {
-      if (e.target.closest('[data-wa]')) waOpen(phone, msg);
+      if (e.target.closest('[data-wa]')) {
+        waOpen(phone, msg);
+        if (onWa) onWa();
+      }
       else if (e.target.closest('[data-copy]')) copyText(msg, 'Mesej disalin – tampal dalam WhatsApp');
       else if (e.target.closest('[data-close]') || e.target === ov) close();
     });
@@ -622,6 +625,11 @@
   /* Hantar Kad Waranti: WhatsApp dibuka DAHULU (dalam klik), kemudian direkod dalam log. */
   function sendKad(job) {
     waOpen(job.customer.phone, kadMsg(job));
+    recordKad(job);
+  }
+
+  /* Rekod Kad Waranti dihantar (log + kadSent) selepas WhatsApp dibuka */
+  function recordKad(job) {
     (async () => {
       const f = await freshJob(job);
       const at = new Date().toISOString();
@@ -2229,6 +2237,26 @@
       sendWa(receiptMsg(job));
     });
     $$('.kad-send').forEach((b) => b.addEventListener('click', () => sendKad(job)));
+    // Selepas Sahkan Serahan: terus tawar hantar Kad Waranti (QR) ke WhatsApp customer
+    if (params && params.get('serah') && kadReady(job) && !(job.kadSent || []).length) {
+      const w = R.warrantyInfo(job);
+      waPrompt({
+        title: '✔ Serahan direkodkan',
+        info: `Hantar <b>Kad Waranti</b> (QR untuk claim) kepada ${esc(job.customer.name)} sekarang. Waranti ${esc(w.label)}${
+          w.end ? ' sehingga ' + esc(fmtDate(w.end.toISOString(), false)) : ''
+        }.`,
+        phone: job.customer.phone,
+        msg: kadMsg(job),
+        btn: 'Hantar Kad Waranti ke WhatsApp',
+        onWa: () => {
+          recordKad(job);
+          // tutup tetingkap selepas WhatsApp dibuka
+          setTimeout(() => $$('.wa-prompt [data-close]').forEach((b) => b.click()), 300);
+        },
+        // buang ?serah supaya tetingkap tidak keluar lagi bila halaman dimuat semula
+        onClose: () => history.replaceState(null, '', '#/job/' + encodeURIComponent(job.id)),
+      });
+    }
     $$('.kad-copy').forEach((b) => b.addEventListener('click', () => copyText(R.kadLink(job, settings), 'Link Kad Waranti disalin')));
     $('#btnCopy').addEventListener('click', async () => {
       try {
@@ -4494,7 +4522,7 @@
   /* ---------------- start ---------------- */
   /* ---------- semakan versi: pastikan semua telefon guna versi terbaru ----------
      Bila kemaskini app: naikkan APP_VERSION, version.json dan ?v= dalam index.html/resit.html */
-  const APP_VERSION = '35';
+  const APP_VERSION = '36';
 
   async function latestVersion() {
     try {

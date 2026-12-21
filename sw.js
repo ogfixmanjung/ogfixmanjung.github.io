@@ -1,5 +1,5 @@
 /* Service worker: membolehkan app dibuka tanpa internet (offline). */
-const CACHE = 'ogfix-v35';
+const CACHE = 'ogfix-v36';
 const ASSETS = [
   './',
   './index.html',
