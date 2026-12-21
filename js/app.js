@@ -37,6 +37,8 @@
     greeting: 'Assalamualaikum / Salam Sejahtera',
     siapMsg:
       '{salam} {nama},\n\n{device} anda sudah SIAP dibaiki dan boleh diambil di kedai 😊\n\nNo. Resit: *{resit}*\nKod Ambil: *{kod}*\nBaki bayaran: {harga}\n\nResit digital: {link}\n\nTerima kasih,\n*{kedai}*',
+    kadMsg:
+      '{salam} {nama},\n\nTerima kasih kerana memilih {kedai}! 🙏 {device} anda telah diambil.\n\n🛡 *INI RESIT WARANTI ANDA*\nNo. Resit: *{resit}*\nKerja dibuat: {kerja}\nTempoh waranti: *{tempoh}*\nSah sehingga: *{tamat}*\n\n👉 Tekan link ni untuk buka Kad Waranti (ada QR):\n{link}\n\n📌 *Penting:*\n• Sila *simpan mesej ini, jangan padam*. Ini bukti waranti anda.\n• Kalau ada masalah dalam tempoh waranti, datang ke kedai dan tunjuk QR dalam link di atas untuk claim.\n• Waranti untuk kerja yang dibuat sahaja.\n\nTerima kasih,\n*{kedai}*',
     commissionTarget: 50000,
     commissionRate: 10,
     showTargetToTech: true,
@@ -546,6 +548,18 @@
   /* ---------- tukar status pantas & mesej WhatsApp ---------- */
   /* Mesej 'Siap' ikut templat di Tetapan. Baris yang nilainya kosong
      (cth tiada baki bayaran / tiada kod) dibuang secara automatik. */
+  /* Isi {kunci} dalam templat. Baris yang semua kuncinya kosong dibuang. */
+  function fillTpl(tpl, vals) {
+    const kept = String(tpl).split('\n').filter((line) => {
+      const keys = (line.match(/\{(\w+)\}/g) || []).map((k) => k.slice(1, -1)).filter((k) => k in vals);
+      return !keys.length || keys.some((k) => vals[k] !== '');
+    });
+    return kept
+      .join('\n')
+      .replace(/\{(\w+)\}/g, (m, k) => (k in vals ? vals[k] : m))
+      .replace(/\n{3,}/g, '\n\n');
+  }
+
   function siapMsg(job, note) {
     const dev = [job.device.brand, job.device.model].filter(Boolean).join(' ');
     const est = job.estimate === '' || job.estimate == null ? null : Number(job.estimate);
@@ -562,12 +576,7 @@
       nota: note || '',
     };
     const tpl = String(settings.siapMsg || DEFAULT_SETTINGS.siapMsg);
-    let lines = tpl.split('\n').filter((line) => {
-      const keys = (line.match(/\{(\w+)\}/g) || []).map((k) => k.slice(1, -1)).filter((k) => k in vals);
-      return !keys.length || keys.some((k) => vals[k] !== '');
-    });
-    let msg = lines.join('\n').replace(/\{(\w+)\}/g, (m, k) => (k in vals ? vals[k] : m));
-    msg = msg.replace(/\n{3,}/g, '\n\n');
+    let msg = fillTpl(tpl, vals);
     if (note && !tpl.includes('{nota}')) {
       // Nota staff diletak selepas ayat utama (perenggan kedua, selepas sapaan)
       const first = msg.indexOf('\n\n');
@@ -606,16 +615,25 @@
   }
 
   /* ---------- Kad Waranti Digital ---------- */
+  /* Mesej Kad Waranti ikut templat di Tetapan (settings.kadMsg) */
   function kadMsg(job) {
-    const dev = [job.device.brand, job.device.model].filter(Boolean).join(' ');
     const w = R.warrantyInfo(job);
-    const until = w.end ? fmtDate(w.end.toISOString(), false) : '';
-    return (
-      `${greet(job.customer.name)}\n\nTerima kasih kerana memilih ${settings.name}! 🙏 ${dev} anda (No. Resit *${job.id}*) telah diambil.\n\n` +
-      (w.state === 'aktif' ? `🛡 *Kad Waranti Digital* anda (${w.label}, sehingga *${until}*):\n` : `🛡 *Kad Waranti Digital* anda:\n`) +
-      `${R.kadLink(job, settings)}\n\n` +
-      `Sila simpan mesej ini. Jika ada masalah dalam tempoh waranti, tunjuk QR dalam link di atas di kedai kami untuk claim.\n\n${signoff()}`
-    );
+    const pk = job.pickup || {};
+    const vals = {
+      salam: (settings.greeting || DEFAULT_SETTINGS.greeting).trim(),
+      nama: job.customer.name,
+      device: [job.device.brand, job.device.model].filter(Boolean).join(' '),
+      resit: job.id,
+      kerja: String(pk.note || job.problem || '').replace(/^Claim waranti \([^)]*\):\s*/, '').trim(),
+      tempoh: w.state === 'aktif' || w.state === 'tamat' ? w.label || '' : '',
+      tamat: w.end ? fmtDate(w.end.toISOString(), false) : '',
+      link: R.kadLink(job, settings),
+      kedai: settings.name,
+    };
+    const tpl = String(settings.kadMsg || DEFAULT_SETTINGS.kadMsg);
+    const msg = fillTpl(tpl, vals);
+    // Link kad wajib sampai kepada customer walaupun terpadam dari templat
+    return tpl.includes('{link}') ? msg : msg + `\n\n🛡 Kad Waranti (QR): ${vals.link}`;
   }
 
   function kadReady(job) {
@@ -1708,6 +1726,7 @@
       const curBrand = () => (brandSel.value === '__other' ? brandOther.value : brandSel.value) || '';
       const drawHint = async () => {
         const seq = ++hintSeq;
+        if (!$('#form [name=model]') || !$('#qpHint')) return; // borang sudah ditutup
         const sel = $$('#qp .chip.on').map((b) => b.dataset.qp);
         const model = normDev($('#form [name=model]').value);
         if (!sel.length || !model) return ($('#qpHint').innerHTML = '');
@@ -4240,6 +4259,11 @@
           </label>
           <p class="small muted" style="margin-top:-6px">Boleh guna: <code>{salam}</code> <code>{nama}</code> <code>{device}</code> <code>{resit}</code> <code>{kod}</code> <code>{harga}</code> <code>{link}</code> <code>{kedai}</code> <code>{nota}</code>. Baris yang kosong (cth tiada baki bayaran) dibuang secara automatik.
             <button type="button" class="linkbtn" id="siapReset">Guna semula ayat asal</button></p>
+          <label>🛡 Templat mesej Kad Waranti (resit waranti, dihantar selepas serahan)
+            <textarea name="kadMsg" rows="14">${esc(settings.kadMsg)}</textarea>
+          </label>
+          <p class="small muted" style="margin-top:-6px">Boleh guna: <code>{salam}</code> <code>{nama}</code> <code>{device}</code> <code>{resit}</code> <code>{kerja}</code> <code>{tempoh}</code> <code>{tamat}</code> <code>{link}</code> <code>{kedai}</code>. <code>{link}</code> wajib ada (link Kad Waranti + QR). Baris yang kosong dibuang secara automatik.
+            <button type="button" class="linkbtn" id="kadReset">Guna semula ayat asal</button></p>
           <div class="grid2">
             <label>⭐ Link Google Review<input name="reviewLink" type="url" value="${esc(settings.reviewLink)}" placeholder="https://g.page/r/…/review"></label>
             <label>Mesej minta review ({kedai}, {nama}, {link})<textarea name="reviewMsg" rows="4">${esc(settings.reviewMsg)}</textarea></label>
@@ -4310,6 +4334,12 @@
       });
     }
 
+    if ($('#kadReset'))
+      $('#kadReset').addEventListener('click', () => {
+        $('#setForm [name=kadMsg]').value = DEFAULT_SETTINGS.kadMsg;
+        toast('Ayat asal dimasukkan – tekan Simpan Tetapan');
+      });
+
     if ($('#siapReset'))
       $('#siapReset').addEventListener('click', () => {
         $('#setForm [name=siapMsg]').value = DEFAULT_SETTINGS.siapMsg;
@@ -4338,6 +4368,7 @@
         reviewLink: fd.get('reviewLink').trim(),
         greeting: fd.get('greeting').trim() || DEFAULT_SETTINGS.greeting,
         siapMsg: fd.get('siapMsg').trim() || DEFAULT_SETTINGS.siapMsg,
+        kadMsg: fd.get('kadMsg').trim() || DEFAULT_SETTINGS.kadMsg,
         reviewMsg: fd.get('reviewMsg').trim() || DEFAULT_SETTINGS.reviewMsg,
         commissionTarget: num(fd.get('commissionTarget')) === '' ? 0 : num(fd.get('commissionTarget')),
         commissionRate: num(fd.get('commissionRate')) === '' ? 0 : num(fd.get('commissionRate')),
