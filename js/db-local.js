@@ -111,6 +111,10 @@
     },
     onChange() {},
     onWriteError() {},
+    onNewJob() {},
+    async resync() {
+      return 'ok';
+    },
   };
 
   window.LocalDB = LocalDB;
