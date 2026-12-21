@@ -2971,6 +2971,38 @@
      buat claim. Guna database & login yang sama dengan app utama.
      ===================================================================== */
   let wQ = '';
+
+  /* Pengesahan pemilik sebelum claim / tolak claim:
+     'QR' = dibuka melalui scan Kad Waranti; 'No. telefon' = nombor yang customer sebut sepadan dengan rekod. */
+  const wVerify = (() => {
+    try {
+      return JSON.parse(sessionStorage.getItem('wVerify') || '{}') || {};
+    } catch (e) {
+      return {};
+    }
+  })();
+  function setVerified(id, how) {
+    wVerify[id] = how;
+    try {
+      sessionStorage.setItem('wVerify', JSON.stringify(wVerify));
+    } catch (e) {}
+  }
+  const phoneMatch = (a, b) => {
+    const x = normPhone(a);
+    return x.length >= 9 && x === normPhone(b);
+  };
+  function verifiedHow(job) {
+    if (!job) return '';
+    if (wVerify[job.id]) return wVerify[job.id];
+    // Staff cari guna no. telefon penuh yang sama dengan rekod = sudah disahkan
+    if (phoneMatch(wQ, job.customer && job.customer.phone)) {
+      setVerified(job.id, 'No. telefon');
+      return 'No. telefon';
+    }
+    return '';
+  }
+  // No. telefon disembunyikan untuk waranti aktif yang belum disahkan, supaya staff tidak terbaca kepada customer
+  const wPhone = (j) => (j.warrantyOf || !warrantyActive(j) || verifiedHow(j) ? j.customer.phone : R.maskPhone(j.customer.phone));
   let scannerStop = null;
   let jsqrLoading = null;
 
@@ -3052,6 +3084,7 @@
       }
       if (navigator.vibrate) navigator.vibrate(80);
       stop();
+      if (r.id) setVerified(r.id, 'QR');
       location.hash = r.token ? '#/t/' + encodeURIComponent(r.token) : '#/w/' + encodeURIComponent(r.id);
       return true;
     };
@@ -3147,7 +3180,7 @@
     const dev = [j.device.brand, j.device.model].filter(Boolean).join(' ');
     return `<a class="w-item" href="#/w/${encodeURIComponent(j.id)}">
       <div><strong>${esc(dev)}</strong> <span class="small muted">· ${esc(j.id)}</span></div>
-      <div class="small">${esc(j.customer.name)} · ${esc(j.customer.phone)}</div>
+      <div class="small">${esc(j.customer.name)} · ${esc(wPhone(j))}</div>
       <div class="small">${j.status === 'diambil' ? warrantyBadge(j) : badge(j.status) + (j.warrantyOf ? ' <span class="kod">🛡 Claim</span>' : '')}</div>
     </a>`;
   }
@@ -3221,7 +3254,10 @@
   async function viewWToken(token) {
     app.innerHTML = '<div class="empty">Mencari kad waranti…</div>';
     const job = await DB.findByToken(token);
-    if (job) return location.replace('#/w/' + encodeURIComponent(job.id));
+    if (job) {
+      setVerified(job.id, 'QR'); // token Kad Waranti hanya ada dalam QR / link customer
+      return location.replace('#/w/' + encodeURIComponent(job.id));
+    }
     app.innerHTML = `<div class="card"><h2>Kad tidak dijumpai</h2>
       <p>QR ini tidak sepadan dengan mana-mana rekod. Mungkin rekod telah dipadam.</p>
       <div class="btn-col"><a class="btn primary" href="#/">← Kembali</a></div></div>`;
@@ -3263,8 +3299,21 @@
     const rowKv = (k, v) => (v === '' || v == null ? '' : `<div class="kv"><span>${esc(k)}</span><strong>${v}</strong></div>`);
 
     let actions = '';
-    if (w.state === 'aktif') {
-      actions = `<a class="btn claim-go block big" href="#/wclaim/${encodeURIComponent(job.id)}">🛠 BUAT CLAIM</a>
+    const how = verifiedHow(job);
+    if (w.state === 'aktif' && !how) {
+      actions = `<div class="card w-verify">
+        <h3>🔒 Sahkan pemilik dulu</h3>
+        <p class="small">Device ni dibuka tanpa scan QR. Minta customer <b>sebut sendiri</b> no. telefon yang diberi masa repair, kemudian taip di bawah.</p>
+        <form id="wvForm" class="w-vform" novalidate>
+          <input name="ph" type="tel" inputmode="tel" placeholder="No. telefon customer" autocomplete="off">
+          <button class="btn primary" type="submit">Sahkan</button>
+        </form>
+        <p class="w-verr" id="wvErr" hidden></p>
+        <p class="small muted">Customer ada QR Kad Waranti (contoh dalam WhatsApp di phone lain)? Tekan ‹ Kembali dan scan QR.</p>
+      </div>`;
+    } else if (w.state === 'aktif') {
+      actions = `<p class="w-verified">🔓 Pemilik disahkan melalui <b>${esc(how)}</b></p>
+        <a class="btn claim-go block big" href="#/wclaim/${encodeURIComponent(job.id)}">🛠 BUAT CLAIM</a>
         <a class="btn reject-go block" href="#/wtolak/${encodeURIComponent(job.id)}">❌ Tolak claim (tak layak)</a>`;
     } else if (w.state === 'belum') {
       actions = `<a class="btn primary block big" href="index.html#/job/${encodeURIComponent(job.id)}">↗ Buka dalam app utama</a>`;
@@ -3280,7 +3329,7 @@
         ${openClaim ? `<div class="w-warn">⚠️ Ada claim belum selesai: <a href="#/w/${encodeURIComponent(openClaim.id)}"><strong>${esc(openClaim.id)}</strong></a> (${esc(R.statusInfo(openClaim.status).label)}). Pastikan bukan claim berulang.</div>` : ''}
         <div class="card">
           <div class="w-dev">${esc([dev, job.device.color].filter(Boolean).join(' · '))}</div>
-          <div class="small muted">Resit ${esc(job.id)} · ${esc(job.customer.name)} · ${esc(job.customer.phone)}</div>
+          <div class="small muted">Resit ${esc(job.id)} · ${esc(job.customer.name)} · ${esc(wPhone(job))}</div>
           <div class="w-kv">
             ${rowKv(pk.note ? 'Kerja dibuat' : 'Masalah', esc(pk.note || job.problem))}
             ${job.pickup ? rowKv('Harga akhir', money(pk.finalPrice)) : ''}
@@ -3292,7 +3341,9 @@
         </div>
         <div class="card">
           <h3>Sejarah claim</h3>
-          ${orig || job.warrantyOf ? `<p class="small">🛡 Job ini ialah claim untuk <a href="#/w/${encodeURIComponent(job.warrantyOf)}"><strong>${esc(job.warrantyOf)}</strong></a>${orig && orig.pic ? ` (dibaiki oleh ${esc(orig.pic)})` : ''}</p>` : ''}
+          ${orig || job.warrantyOf ? `<p class="small">🛡 Job ini ialah claim untuk <a href="#/w/${encodeURIComponent(job.warrantyOf)}"><strong>${esc(job.warrantyOf)}</strong></a>${orig && orig.pic ? ` (dibaiki oleh ${esc(orig.pic)})` : ''}${
+            job.claimVerify ? ` · pemilik disahkan melalui ${esc(job.claimVerify)}` : ''
+          }</p>` : ''}
           ${
             claims.length
               ? `<div class="w-list">${claims.map(wItem).join('')}</div>`
@@ -3305,7 +3356,7 @@
             .reverse()
             .map(
               (r, i) => `<div class="w-reject">
-            <div><b>❌ Claim ditolak</b> <span class="small muted">· ${fmtDate(r.at)}${r.by ? ' · ' + esc(r.by) : ''}</span></div>
+            <div><b>❌ Claim ditolak</b> <span class="small muted">· ${fmtDate(r.at)}${r.by ? ' · ' + esc(r.by) : ''}${r.verify ? ' · disahkan: ' + esc(r.verify) : ''}</span></div>
             <div class="small"><b>Sebab:</b> ${esc((r.reasons || []).join(', '))}</div>
             ${r.problem ? `<div class="small"><b>Masalah dibawa:</b> ${esc(r.problem)}</div>` : ''}
             ${r.note ? `<div class="small"><b>Nota:</b> ${esc(r.note)}</div>` : ''}
@@ -3327,6 +3378,21 @@
         </div>
       </div>`;
     $$('.kad-send').forEach((b) => b.addEventListener('click', () => sendKad(job)));
+    if ($('#wvForm'))
+      $('#wvForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const v = e.target.ph.value;
+        const err = $('#wvErr');
+        if (phoneMatch(v, job.customer.phone)) {
+          setVerified(job.id, 'No. telefon');
+          toast('✔ No. telefon sepadan');
+          return route();
+        }
+        err.hidden = false;
+        err.textContent = normPhone(v).length < 9
+          ? 'Taip no. telefon penuh (cth 012-3456789).'
+          : '❌ Nombor tak sepadan dengan rekod. Tanya semula customer, atau minta dia tunjuk QR Kad Waranti.';
+      });
     // Gambar bukti tolak claim
     $$('.rj-photos').forEach(async (box) => {
       const r = job.claimRejects[Number(box.dataset.rj)];
@@ -3345,6 +3411,7 @@
   async function viewWReject(id) {
     const src = await DB.getJob(id);
     if (!src) throw new Error('Rekod tidak dijumpai: ' + id);
+    if (!verifiedHow(src)) return location.replace('#/w/' + encodeURIComponent(src.id));
     const dev = [src.device.brand, src.device.model].filter(Boolean).join(' ');
     const w = R.warrantyInfo(src);
     let photos = [];
@@ -3429,6 +3496,7 @@
           problem: fd.get('problem').trim(),
           note,
           photoCount: photos.length,
+          verify: verifiedHow(src),
         };
         if (CLOUD) {
           rec.photoKey = `${cur.id}__tolak${n + 1}`;
@@ -3469,6 +3537,7 @@
         <div class="btn-col"><a class="btn primary" href="#/w/${encodeURIComponent(src.id)}">← Kembali</a></div></div>`;
       return;
     }
+    if (!verifiedHow(src)) return location.replace('#/w/' + encodeURIComponent(src.id));
     const dev = [src.device.brand, src.device.model].filter(Boolean).join(' ');
     const checks = (name, options) =>
       options.map((o) => `<label class="check"><input type="checkbox" name="${name}" value="${esc(o)}"><span>${esc(o)}</span></label>`).join('');
@@ -3619,11 +3688,19 @@
         agreed: true,
         pickup: null,
         warrantyOf: src.id,
+        claimVerify: verifiedHow(src),
       };
       try {
         data.id = await nextId();
         data.pickupCode = await newPickupCode();
-        addLog(data, 'cipta', (photos.length ? [{ f: 'Gambar', from: '', to: String(photos.length) }] : []).concat([{ f: 'Claim waranti', from: '', to: src.id }]));
+        addLog(
+          data,
+          'cipta',
+          (photos.length ? [{ f: 'Gambar', from: '', to: String(photos.length) }] : []).concat([
+            { f: 'Claim waranti', from: '', to: src.id },
+            { f: 'Pengesahan pemilik', from: '', to: data.claimVerify },
+          ])
+        );
         const result = await saveJob(data, photos);
         savedToast(result, 'Claim disimpan');
       } catch (err) {
@@ -4553,7 +4630,7 @@
   /* ---------------- start ---------------- */
   /* ---------- semakan versi: pastikan semua telefon guna versi terbaru ----------
      Bila kemaskini app: naikkan APP_VERSION, version.json dan ?v= dalam index.html/resit.html */
-  const APP_VERSION = '36';
+  const APP_VERSION = '37';
 
   async function latestVersion() {
     try {

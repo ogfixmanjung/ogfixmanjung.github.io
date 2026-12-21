@@ -655,6 +655,12 @@ body.mode-waranti .band { background: #14301f; }
 .w-back a { text-decoration: none; font-weight: 600; color: var(--primary); }
 .w-job { display: grid; gap: 12px; }
 .w-job .card { margin: 0; }
+.w-verify { border: 2px solid #f59e0b; background: #fffbeb; }
+.w-verify h3 { margin-top: 0; }
+.w-vform { display: flex; gap: 8px; }
+.w-vform input { flex: 1; min-width: 0; font-size: 18px; }
+.w-verr { color: #b91c1c; font-weight: 600; font-size: 14px; margin: 8px 0 0; }
+.w-verified { text-align: center; font-size: 14px; color: #15803d; margin: 4px 0; }
 .w-banner { border-radius: 14px; padding: 14px; text-align: center; color: #fff; font-size: 15px; }
 .w-banner b { display: block; font-size: 21px; letter-spacing: .02em; }
 .w-banner.ok { background: #16a34a; }
