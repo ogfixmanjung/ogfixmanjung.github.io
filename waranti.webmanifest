@@ -1,0 +1,17 @@
+{
+  "id": "./waranti.html",
+  "name": "ogfix. – Waranti",
+  "short_name": "OGFIX Waranti",
+  "description": "Scan QR Kad Waranti dan buat claim waranti",
+  "start_url": "./waranti.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f2f1ec",
+  "theme_color": "#1d3a2a",
+  "lang": "ms",
+  "icons": [
+    { "src": "img/waranti-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "img/waranti-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "img/waranti-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

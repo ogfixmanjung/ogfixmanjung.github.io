@@ -20,6 +20,10 @@ App **Terima Device OGFIX** ialah PWA statik untuk kedai repair phone: resit dig
 |---|---|
 | `index.html` | Kerangka app dan menu (`.nav`) |
 | `resit.html` | Resit untuk pelanggan (link `resit.html?id=TOKEN` atau `#r=...`) |
+| `kad.html` | Kad Waranti Digital untuk pelanggan (link `kad.html?id=TOKEN`, ada QR) |
+| `waranti.html` | App mini **OGFIX Waranti** untuk staff (scan QR, semak, claim). Guna `js/app.js` dengan `data-mode="waranti"` |
+| `waranti.webmanifest` | Manifest app Waranti (ikon `img/waranti-*.png`) |
+| `js/vendor/qrcode.min.js`, `js/vendor/jsQR.min.js` | Jana QR (MIT) dan baca QR (Apache-2.0) |
 | `js/app.js` | Hampir semua logik: router, borang, status, serahan, waranti, Kerja saya, Kutipan, Laporan, Tetapan |
 | `js/render.js` | `STATUS`, terma lalai, `money`, `fmtDate`, `renderReceipt`, `customerLink` |
 | `js/db-cloud.js` | Mod cloud (Firebase Auth + Firestore, compat SDK 10.14.1) |
@@ -33,13 +37,15 @@ App **Terima Device OGFIX** ialah PWA statik untuk kedai repair phone: resit dig
 
 ## 3. Naik versi (setiap perubahan yang dikeluarkan)
 
-Tukar **kelima-lima** tempat ini kepada nombor yang sama (contoh 26 → 27):
+Tukar **ketujuh-tujuh** tempat ini kepada nombor yang sama (contoh 27 → 28):
 
-1. `js/app.js`: `const APP_VERSION = '27';`
-2. `version.json`: `{ "v": "27" }`
-3. `index.html`: semua `?v=27`
-4. `resit.html`: semua `?v=27`
-5. `sw.js`: `const CACHE = 'ogfix-v27';`
+1. `js/app.js`: `const APP_VERSION = '28';`
+2. `version.json`: `{ "v": "28" }`
+3. `index.html`: semua `?v=28`
+4. `resit.html`: semua `?v=28`
+5. `waranti.html`: semua `?v=28`
+6. `kad.html`: semua `?v=28`
+7. `sw.js`: `const CACHE = 'ogfix-v28';`
 
 App menyemak `version.json` dan memaparkan bar kemas kini kepada pengguna.
 
@@ -66,7 +72,10 @@ App menyemak `version.json` dan memaparkan bar kemas kini kepada pengguna.
 ## 6. Peraturan perniagaan penting
 
 - **Status:** diterima → diperiksa → menunggu_part → dibaiki → siap → diambil (atau batal).
-- **WhatsApp:** `window.open` mesti dipanggil **terus dalam klik** (sebelum sebarang `await`), kerana iPhone menyekat tetingkap yang dibuka selepas proses async.
+- **WhatsApp:** `window.open` mesti dipanggil **terus dalam klik** (sebelum sebarang `await`), kerana iPhone menyekat tetingkap yang dibuka selepas proses async. Guna `waOpen()` (link `api.whatsapp.com/send`).
+- **Tukar status:** simpan **dahulu**, kemudian papar `waPrompt()` (butang hijau untuk buka WhatsApp). Jangan buka WhatsApp sebelum simpan.
+- **Data terkini:** sebelum ubah & simpan job, ambil salinan terkini dengan `freshJob()`. Halaman yang lama terbuka pegang log lama, dan rules akan tolak simpanan itu.
+- **Kad Waranti:** dihantar selepas serahan (butang dalam notis serahan) atau dari kad Waranti di halaman job / app Waranti. QR = link `kad.html?id=TOKEN`. App Waranti cari job ikut `receiptToken`.
 - **Mesej Siap:** templat `settings.siapMsg` dengan `{salam} {nama} {device} {resit} {kod} {harga} {link} {kedai} {nota}`. Baris yang kosong dibuang.
 - **Kod ambil** 4 digit diguna semula selepas device diambil. Carian tetap boleh cari kod lama dan memaparkannya sebagai "kod lama".
 - **Carian Senarai:** bila ada teks carian dan tapisan "Aktif", app cari dalam **semua rekod**.

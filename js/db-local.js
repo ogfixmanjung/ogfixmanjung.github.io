@@ -57,6 +57,10 @@
     getJob(id) {
       return tx('jobs', 'readonly', (s) => reqP(s.get(id)));
     },
+    async findByToken(token) {
+      if (!token) return null;
+      return (await LocalDB.allJobs()).find((j) => j.receiptToken === token) || null;
+    },
     /* photos: array dataURL (jika undefined, gambar sedia ada dikekalkan) */
     async putJob(job, photos) {
       const data = Object.assign({}, job);
@@ -106,6 +110,7 @@
       return tx('settings', 'readwrite', (s) => reqP(data ? s.put({ key: 'ks:' + month, value: data }) : s.delete('ks:' + month)));
     },
     onChange() {},
+    onWriteError() {},
   };
 
   window.LocalDB = LocalDB;

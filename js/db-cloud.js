@@ -12,6 +12,7 @@
   let listenersReady = null;
   let unsubs = [];
   const changeCbs = [];
+  const writeErrCbs = [];
 
   function loadScript(src) {
     return new Promise((resolve, reject) => {
@@ -24,10 +25,21 @@
   }
 
   /* Tunggu server, tapi jangan tersekat bila offline (data tetap disimpan & akan sync). */
-  function settle(promise, ms = 5000) {
+  function settle(promise, ms = 5000, label = '') {
+    let late = false;
+    // Jika simpanan gagal SELEPAS app sudah papar "akan sync" (cth: ditolak server),
+    // beritahu app supaya staff tahu perubahan tidak tersimpan.
+    promise.catch((err) => {
+      if (late) writeErrCbs.forEach((cb) => cb(err, label));
+    });
     return Promise.race([
       promise.then(() => 'saved'),
-      new Promise((resolve) => setTimeout(() => resolve('pending'), ms)),
+      new Promise((resolve) =>
+        setTimeout(() => {
+          late = true;
+          resolve('pending');
+        }, ms)
+      ),
     ]);
   }
 
@@ -226,6 +238,15 @@
     },
     isFullLoaded: () => fullLoaded,
 
+    /* Cari job melalui token resit (QR Kad Waranti) */
+    async findByToken(token) {
+      if (!token) return null;
+      const hit = merged().find((j) => j.receiptToken === token);
+      if (hit) return Object.assign({}, hit);
+      const snap = await fs.collection('jobs').where('receiptToken', '==', token).limit(1).get();
+      return snap.empty ? null : fromDoc(snap.docs[0]);
+    },
+
     async getJob(id) {
       const hit = merged().find((j) => j.id === id);
       if (hit) return Object.assign({}, hit);
@@ -256,7 +277,7 @@
         });
       }
       maps.full.set(job.id, data);
-      return settle(batch.commit());
+      return settle(batch.commit(), 5000, job.id);
     },
 
     async deleteJob(id) {
@@ -356,7 +377,7 @@
       };
     },
     putKutipan(day) {
-      return settle(fs.collection('kutipan').doc(day.id).set(JSON.parse(JSON.stringify(day))));
+      return settle(fs.collection('kutipan').doc(day.id).set(JSON.parse(JSON.stringify(day))), 5000, 'Kutipan ' + day.id);
     },
     async setKutipanSah(month, data) {
       const ref = fs.collection('kutipanSah').doc(month);
@@ -366,6 +387,9 @@
 
     onChange(cb) {
       changeCbs.push(cb);
+    },
+    onWriteError(cb) {
+      writeErrCbs.push(cb);
     },
   };
 
