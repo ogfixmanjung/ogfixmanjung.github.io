@@ -128,6 +128,19 @@
   }
 
   /* opts.isPublic = paparan untuk customer (tiada passcode/gambar/tandatangan) */
+  /* Ujian device semasa diterima (job.test = { items, bad, dead }) */
+  function testSection(t) {
+    if (!t || !t.items) return '';
+    if (t.dead)
+      return `<section><h3>Ujian Device Semasa Diterima</h3><p class="r-test-dead">📴 Device mati / tidak dapat diuji semasa diterima.</p></section>`;
+    const bad = t.bad || [];
+    const good = t.items.filter((x) => !bad.includes(x));
+    return `<section><h3>Ujian Device Semasa Diterima</h3>
+        ${bad.length ? `<p class="r-test-bad">❌ <strong>Tidak berfungsi:</strong> ${esc(bad.join(', '))}</p>` : ''}
+        ${good.length ? `<p class="r-test-ok">✅ <strong>Berfungsi:</strong> ${esc(good.join(', '))}</p>` : ''}
+      </section>`;
+  }
+
   function renderReceipt(job, shop, opts = {}) {
     const isPublic = !!opts.isPublic;
     shop = shop || {};
@@ -231,6 +244,7 @@
       <section><h3>Keadaan Fizikal</h3>${list(job.condition)}
         ${job.conditionNote ? `<p class="small">${esc(job.conditionNote)}</p>` : ''}
       </section>
+${testSection(job.test)}
 
       <section><h3>Masalah Dilaporkan</h3><p>${esc(job.problem) || '-'}</p>
         ${job.intakeWarranty ? `<div class="r-row"><span>Status waranti semasa diterima</span><strong>${esc({ tidak: 'Tiada waranti', kedai: 'Waranti kedai', pengeluar: 'Waranti pengeluar / lain' }[job.intakeWarranty] || '')}</strong></div>` : ''}
@@ -310,6 +324,7 @@
         accessoriesOther: job.accessoriesOther,
         condition: job.condition,
         conditionNote: job.conditionNote,
+        test: job.test || null,
         problem: job.problem,
         estimate: job.estimate,
         deposit: job.deposit,
