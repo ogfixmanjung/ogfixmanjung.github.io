@@ -7,27 +7,20 @@
   <meta name="robots" content="noindex">
   <meta name="theme-color" content="#1d3a2a">
   <link rel="icon" href="img/favicon.png" type="image/png">
-  <link rel="stylesheet" href="css/style.css?v=26">
+  <link rel="stylesheet" href="css/style.css?v=27">
 </head>
 <body class="public">
   <main id="app"></main>
-  <script src="js/config.js?v=26"></script>
-  <script src="js/logo.js?v=26"></script>
-  <script src="js/render.js?v=26"></script>
-  <script src="js/export.js?v=26"></script>
+  <script src="js/config.js?v=27"></script>
+  <script src="js/logo.js?v=27"></script>
+  <script src="js/render.js?v=27"></script>
+  <script src="js/export.js?v=27"></script>
   <script>
     window.addEventListener('hashchange', function () { location.reload(); });
     (function () {
       var app = document.getElementById('app');
       var id = new URLSearchParams(location.search).get('id');
       var cfg = window.FIREBASE_CONFIG;
-
-      function waPhone(p) {
-        var d = String(p || '').replace(/\D/g, '');
-        if (d.charAt(0) === '0') d = '6' + d;
-        else if (d.charAt(0) === '1') d = '60' + d;
-        return d;
-      }
 
       function fail(title, msg) {
         app.innerHTML = '<div class="card"><h2>' + title + '</h2><p>' + msg + '</p>' +
@@ -40,9 +33,11 @@
           R.renderReceipt(data.job, data.shop, { isPublic: true }) +
           '<div class="public-actions">' +
           '<button class="btn primary" id="btnSave">💾 Simpan Resit</button>' +
+          (R.warrantyInfo(data.job).state === 'aktif'
+            ? '<a class="btn" href="kad.html' + (id ? '?id=' + encodeURIComponent(id) : '#r=' + (/[#&]r=([A-Za-z0-9_-]+)/.exec(location.hash) || [])[1]) + '">🛡 Kad Waranti</a>'
+            : '') +
           (data.shop.phone
-            ? '<a class="btn wa" href="https://wa.me/' + waPhone(data.shop.phone) + '?text=' +
-              encodeURIComponent('Salam, saya ingin bertanya tentang device saya. No. Resit: ' + data.job.id) +
+            ? '<a class="btn wa" href="' + R.waUrl(data.shop.phone, 'Salam, saya ingin bertanya tentang device saya. No. Resit: ' + data.job.id) +
               '" target="_blank" rel="noopener">💬 Hubungi kedai</a>'
             : '') +
           '</div>' +

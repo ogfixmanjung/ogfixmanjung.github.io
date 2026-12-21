@@ -64,6 +64,21 @@
     return d.slice(0, 3) + '-' + '*'.repeat(d.length - 7) + d.slice(-4);
   }
 
+  /* No. telefon untuk link WhatsApp (format antarabangsa tanpa +).
+     012-3456789 -> 60123456789 · +60 012-345 6789 -> 60123456789 · 0060... -> 60... */
+  function waPhone(p) {
+    let d = String(p || '').replace(/\D/g, '');
+    if (d.startsWith('00')) d = d.slice(2);
+    if (d.startsWith('600')) d = '60' + d.slice(3);
+    else if (d.startsWith('0')) d = '6' + d;
+    else if (d.startsWith('1')) d = '60' + d;
+    return d;
+  }
+
+  function waUrl(phone, text) {
+    return `https://api.whatsapp.com/send?phone=${waPhone(phone)}&text=${encodeURIComponent(text || '')}`;
+  }
+
   function addDays(iso, days) {
     const d = new Date(iso);
     d.setDate(d.getDate() + Number(days));
@@ -324,6 +339,88 @@
     return base.toString();
   }
 
+  /* Link Kad Waranti untuk pelanggan (kad.html). Sama seperti resit:
+     mod cloud guna ?id=<token>, mod tempatan data dalam link (#r=...). */
+  function kadLink(job, shop) {
+    const base = new URL('kad.html', location.href);
+    if (job.receiptToken) {
+      base.search = 'id=' + job.receiptToken;
+      return base.toString();
+    }
+    base.hash = 'r=' + b64urlEncode(JSON.stringify(publicPayload(job, shop)));
+    return base.toString();
+  }
+
+  /* Status waranti job yang telah diambil.
+     Pulang { state: 'aktif' | 'tamat' | 'tiada' | 'belum', end, daysLeft, daysAgo, label } */
+  function warrantyInfo(job) {
+    const pk = job && job.pickup;
+    if (!pk || job.status !== 'diambil') return { state: 'belum', end: null };
+    let end = null;
+    if (pk.warrantyEnd) end = new Date(pk.warrantyEnd);
+    else if (Number(pk.warrantyDays || 0) > 0) end = new Date(new Date(pk.at).getTime() + Number(pk.warrantyDays) * 864e5);
+    if (!end || isNaN(end)) return { state: 'tiada', end: null, label: 'Tiada waranti' };
+    const label = pk.warrantyEnd && pk.warrantyLabel === 'Sambung waranti asal' ? 'Sambungan waranti asal' : pk.warrantyLabel || `${pk.warrantyDays} hari`;
+    const ms = end.getTime() - Date.now();
+    if (ms >= 0) return { state: 'aktif', end, daysLeft: Math.ceil(ms / 864e5), label };
+    return { state: 'tamat', end, daysAgo: Math.max(1, Math.floor(-ms / 864e5)), label };
+  }
+
+  /* QR sebagai SVG (perlukan js/vendor/qrcode.min.js) */
+  function qrSvg(text, size = 200) {
+    if (typeof window.qrcode !== 'function') return '';
+    const qr = window.qrcode(0, 'M');
+    qr.addData(text);
+    qr.make();
+    const n = qr.getModuleCount();
+    const m = 4; // jidar putih (quiet zone)
+    let d = '';
+    for (let r = 0; r < n; r++)
+      for (let c = 0; c < n; c++) if (qr.isDark(r, c)) d += `M${c + m} ${r + m}h1v1h-1z`;
+    return `<svg class="qr" viewBox="0 0 ${n + m * 2} ${n + m * 2}" width="${size}" height="${size}" shape-rendering="crispEdges" role="img" aria-label="Kod QR"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+  }
+
+  /* Kad Waranti Digital (paparan pelanggan). link = link kad ini (untuk QR). */
+  function renderKad(job, shop, link) {
+    shop = shop || {};
+    const w = warrantyInfo(job);
+    const d = job.device || {};
+    const pk = job.pickup || {};
+    const dev = [d.brand, d.model].filter(Boolean).join(' ');
+    const terms = String(shop.terms || '')
+      .split('\n')
+      .map((t) => t.trim())
+      .filter((t) => t && /waranti|warranty/i.test(t));
+    const state = {
+      aktif: { cls: 'on', big: `${w.daysLeft} hari`, txt: `✅ Waranti masih aktif · tamat ${w.end ? fmtDate(w.end.toISOString(), false) : ''}` },
+      tamat: { cls: 'off', big: 'Tamat', txt: `❌ Waranti tamat pada ${w.end ? fmtDate(w.end.toISOString(), false) : ''}` },
+      tiada: { cls: 'none', big: 'Tiada waranti', txt: 'Repair ini tiada tempoh waranti.' },
+      belum: { cls: 'none', big: 'Belum diambil', txt: 'Kad waranti aktif selepas device diambil & dibayar.' },
+    }[w.state];
+    const dayTxt = w.state === 'aktif' && w.daysLeft === 1 ? 'Hari terakhir' : state.big;
+    return `<article class="kad kad-${state.cls}">
+      <div class="kad-top">
+        ${window.OGFIX_LOGO ? OGFIX_LOGO('kad-logo') : `<div class="r-shop">${esc(shop.name || 'OGFIX')}</div>`}
+        <div class="kad-title">KAD WARANTI</div>
+        ${link ? `<div class="kad-qr">${qrSvg(link, 190)}</div>` : ''}
+        <div class="kad-hint">${w.state === 'aktif' ? 'Tunjuk QR ini di kedai untuk claim waranti' : w.state === 'tamat' ? 'Waranti telah tamat' : 'Simpan kad ini'}</div>
+      </div>
+      <div class="kad-days"><div class="kad-big">${esc(dayTxt)}</div><div class="kad-state">${esc(state.txt)}</div></div>
+      <div class="kad-body">
+        ${row('Device', esc([dev, d.color].filter(Boolean).join(' · ')))}
+        ${row('No. resit', esc(job.id))}
+        ${row('Pelanggan', esc(job.customer && job.customer.name))}
+        ${row(pk.note ? 'Kerja dibuat' : 'Masalah', esc(pk.note || String(job.problem || '').replace(/^Claim waranti \([^)]*\):\s*/, '')))}
+        ${row('Tarikh diambil', pk.at ? fmtDate(pk.at, false) : '')}
+        ${w.end ? row('Tempoh waranti', esc(w.label)) : ''}
+        ${w.end ? row('Waranti sehingga', fmtDate(w.end.toISOString(), false)) : ''}
+        ${job.warrantyOf ? row('Claim untuk resit', esc(job.warrantyOf)) : ''}
+      </div>
+      ${terms.length ? `<div class="kad-terms"><strong>Terma waranti</strong><ul>${terms.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></div>` : ''}
+      <div class="kad-foot">${esc(shop.name || '')}${shop.phone ? ' · ' + esc(shop.phone) : ''}</div>
+    </article>`;
+  }
+
   function newReceiptToken() {
     const b = new Uint8Array(16);
     crypto.getRandomValues(b);
@@ -356,6 +453,12 @@
     maskPhone,
     renderReceipt,
     customerLink,
+    kadLink,
+    warrantyInfo,
+    qrSvg,
+    renderKad,
+    waPhone,
+    waUrl,
     decodeCustomerHash,
     publicPayload,
     newReceiptToken,

@@ -3,6 +3,8 @@
   const { STATUS, DEFAULT_TERMS, esc, badge, money, fmtDate, renderReceipt, customerLink } = window.R;
   const app = document.getElementById('app');
   const CLOUD = DB.mode === 'cloud';
+  // 'waranti' = app mini OGFIX Waranti (waranti.html); 'main' = app utama (index.html)
+  const MODE = document.body.dataset.mode === 'waranti' ? 'waranti' : 'main';
 
   const ACCESSORIES = ['Kad SIM', 'Memory Card', 'Casing / Cover', 'Charger', 'Kabel', 'Kotak', 'Tempered Glass', 'Pen / Stylus'];
   const CONDITIONS = [
@@ -81,11 +83,61 @@
     return isNaN(n) ? '' : n;
   }
 
-  function waPhone(p) {
-    let d = String(p || '').replace(/\D/g, '');
-    if (d.startsWith('0')) d = '6' + d;
-    else if (d.startsWith('1')) d = '60' + d;
-    return d;
+  const waPhone = R.waPhone;
+
+  /* Buka WhatsApp. MESTI dipanggil terus dalam klik (sebelum sebarang await),
+     kerana iPhone menyekat tetingkap yang dibuka selepas proses async. */
+  function waOpen(phone, text) {
+    window.open(R.waUrl(phone, text), '_blank', 'noopener');
+  }
+
+  /* No. mobile Malaysia: 601X + 7/8 digit */
+  function phoneLooksOk(p) {
+    return /^601\d{8,9}$/.test(waPhone(p));
+  }
+
+  function phoneWarn(p) {
+    return `No. telefon "${p}" nampak bukan nombor mobile Malaysia (contoh: 012-3456789 / 011-23456789).\n\nWhatsApp mungkin kata nombor tiada. Teruskan juga?`;
+  }
+
+  async function copyText(text, okMsg) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(okMsg || 'Disalin');
+    } catch (e) {
+      prompt('Salin teks ini:', text);
+    }
+  }
+
+  /* Selepas simpan: papar butang besar untuk buka WhatsApp (satu tekan lagi).
+     Simpan dahulu, baru buka WhatsApp, supaya status tidak hilang bila app
+     ditutup / bertukar ke WhatsApp semasa masih menyimpan. */
+  function waPrompt({ title, info, phone, msg, btn, onClose }) {
+    const ov = document.createElement('div');
+    ov.className = 'modal wa-prompt';
+    ov.innerHTML = `<div class="modal-box" role="dialog" aria-modal="true">
+      <h3>${esc(title || '✅ Disimpan')}</h3>
+      ${info ? `<p class="small muted">${info}</p>` : ''}
+      <button type="button" class="btn wa block big" data-wa>📲 ${esc(btn || 'Hantar mesej ke WhatsApp')}</button>
+      <div class="wa-prompt-row">
+        <button type="button" class="btn" data-copy>📋 Salin mesej</button>
+        <button type="button" class="btn" data-close>Tutup</button>
+      </div>
+      <p class="small muted">WhatsApp kata nombor tiada? Tutup WhatsApp, tekan butang hijau sekali lagi, atau salin mesej dan tampal sendiri.</p>
+    </div>`;
+    const close = () => {
+      ov.remove();
+      document.body.classList.remove('modal-open');
+      if (onClose) onClose();
+    };
+    ov.addEventListener('click', (e) => {
+      if (e.target.closest('[data-wa]')) waOpen(phone, msg);
+      else if (e.target.closest('[data-copy]')) copyText(msg, 'Mesej disalin – tampal dalam WhatsApp');
+      else if (e.target.closest('[data-close]') || e.target === ov) close();
+    });
+    document.body.appendChild(ov);
+    document.body.classList.add('modal-open');
+    return close;
   }
 
   function me() {
@@ -154,6 +206,7 @@
     peringatan: 'Peringatan dihantar',
     resit: 'Link resit / kod ambil dijana',
     review: 'Review Google diminta',
+    kad: 'Kad Waranti dihantar',
   };
 
   function renderLog(job) {
@@ -386,6 +439,57 @@
     );
   }
 
+  /* Mesej resit penerimaan (dihantar selepas terima device) */
+  function receiptMsg(job) {
+    const dev = [job.device.brand, job.device.model].filter(Boolean).join(' ');
+    return (
+      `${greet(job.customer.name)}\n\nTerima kasih kerana memilih ${settings.name}. Device anda telah kami terima.\n\n` +
+      `No. Resit: *${job.id}*\nDevice: ${dev}\nMasalah: ${job.problem}\n` +
+      (job.estimate !== '' && job.estimate != null ? `Anggaran: ${money(job.estimate)}\n` : '') +
+      (job.deposit ? `Deposit: ${money(job.deposit)}\n` : '') +
+      `Status: ${R.statusInfo(job.status).label}\n\n` +
+      codeLine(job) +
+      `\nResit digital & status pembaikan:\n${customerLink(job, settings)}\n\nSila simpan mesej ini sebagai bukti penghantaran device.`
+    );
+  }
+
+  /* ---------- Kad Waranti Digital ---------- */
+  function kadMsg(job) {
+    const dev = [job.device.brand, job.device.model].filter(Boolean).join(' ');
+    const w = R.warrantyInfo(job);
+    const until = w.end ? fmtDate(w.end.toISOString(), false) : '';
+    return (
+      `${greet(job.customer.name)}\n\nTerima kasih kerana memilih ${settings.name}! 🙏 ${dev} anda (No. Resit *${job.id}*) telah diambil.\n\n` +
+      (w.state === 'aktif' ? `🛡 *Kad Waranti Digital* anda (${w.label}, sehingga *${until}*):\n` : `🛡 *Kad Waranti Digital* anda:\n`) +
+      `${R.kadLink(job, settings)}\n\n` +
+      `Sila simpan mesej ini. Jika ada masalah dalam tempoh waranti, tunjuk QR dalam link di atas di kedai kami untuk claim.\n\n${signoff()}`
+    );
+  }
+
+  function kadReady(job) {
+    return job.status === 'diambil' && !!job.pickup && R.warrantyInfo(job).state === 'aktif';
+  }
+
+  /* Hantar Kad Waranti: WhatsApp dibuka DAHULU (dalam klik), kemudian direkod dalam log. */
+  function sendKad(job) {
+    waOpen(job.customer.phone, kadMsg(job));
+    (async () => {
+      const f = await freshJob(job);
+      const at = new Date().toISOString();
+      f.kadSent = (f.kadSent || []).concat([{ at, by: me() || actor() }]);
+      f.updatedAt = at;
+      addLog(f, 'kad', [{ f: 'Kad Waranti', from: '', to: `dihantar melalui WhatsApp (#${f.kadSent.length})` }]);
+      savedToast(await saveJob(f), 'Kad Waranti dihantar');
+      job.kadSent = f.kadSent;
+      $$('.kad-sent-info').forEach((el) => (el.textContent = kadSentInfo(f)));
+    })().catch((err) => console.warn('rekod kad waranti', err));
+  }
+
+  function kadSentInfo(job) {
+    const k = job.kadSent || [];
+    return k.length ? `Dihantar ${k.length}× · terakhir ${fmtDate(k[k.length - 1].at)}` : 'Belum dihantar';
+  }
+
   async function applyStatus(job, status, note) {
     const now = new Date().toISOString();
     addLog(job, 'status', [{ f: 'Status', from: R.statusInfo(job.status).label, to: R.statusInfo(status).label }].concat(note ? [{ f: 'Nota', from: '', to: note }] : []));
@@ -409,11 +513,12 @@
       .replace(/\{nama\}/g, job.customer.name)
       .replace(/\{link\}/g, settings.reviewLink);
     if (!/^\s*(assalamualaikum|salam)/i.test(msg)) msg = `${greet(job.customer.name)}\n\n${msg}`;
-    window.open(`https://wa.me/${waPhone(job.customer.phone)}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
-    job.reviewAsked = { at: new Date().toISOString(), by: me() || actor() };
-    job.updatedAt = job.reviewAsked.at;
-    addLog(job, 'review', [{ f: 'Review Google', from: '', to: 'diminta melalui WhatsApp' }]);
-    const res = await saveJob(job);
+    waOpen(job.customer.phone, msg);
+    const fresh = await freshJob(job);
+    fresh.reviewAsked = { at: new Date().toISOString(), by: me() || actor() };
+    fresh.updatedAt = fresh.reviewAsked.at;
+    addLog(fresh, 'review', [{ f: 'Review Google', from: '', to: 'diminta melalui WhatsApp' }]);
+    const res = await saveJob(fresh);
     savedToast(res, 'Permintaan review dihantar');
   }
 
@@ -505,12 +610,13 @@
       (bal > 0 ? ` Anggaran baki bayaran: ${money(bal)}.` : '') +
       `\n\n${codeLine(job)}\nResit digital:\n${customerLink(job, settings)}\n\n` +
       `Mengikut terma kami, device yang tidak dituntut dalam tempoh ${abandon} hari selepas dimaklumkan siap bukan lagi tanggungjawab kedai.\n\n${signoff()}`;
-    window.open(`https://wa.me/${waPhone(job.customer.phone)}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
-    const n = (job.reminders || []).length + 1;
-    job.reminders = (job.reminders || []).concat([{ at: new Date().toISOString(), by: me() || actor() }]);
-    job.updatedAt = new Date().toISOString();
-    addLog(job, 'peringatan', [{ f: 'Peringatan ambil device', from: '', to: `#${n} (${days} hari selepas siap)` }]);
-    const res = await saveJob(job);
+    waOpen(job.customer.phone, msg);
+    const fresh = await freshJob(job);
+    const n = (fresh.reminders || []).length + 1;
+    fresh.reminders = (fresh.reminders || []).concat([{ at: new Date().toISOString(), by: me() || actor() }]);
+    fresh.updatedAt = new Date().toISOString();
+    addLog(fresh, 'peringatan', [{ f: 'Peringatan ambil device', from: '', to: `#${n} (${days} hari selepas siap)` }]);
+    const res = await saveJob(fresh);
     savedToast(res, 'Peringatan #' + n + ' direkod');
   }
 
@@ -518,6 +624,17 @@
     const r = lastReminder(job);
     const n = (job.reminders || []).length;
     return r ? `Diingatkan ${n}× · terakhir ${fmtDate(r.at, false)}` : 'Belum pernah diingatkan';
+  }
+
+  /* Salinan TERKINI job sebelum ubah & simpan. Halaman yang lama terbuka mungkin
+     pegang data lama; jika staff lain sudah ubah job ini, simpanan dengan log lama
+     akan ditolak oleh server (status nampak "tak berubah"). */
+  async function freshJob(job) {
+    try {
+      const j = await DB.getJob(job.id);
+      if (j) return JSON.parse(JSON.stringify(j));
+    } catch (e) {}
+    return job;
   }
 
   /* Simpan job + (mod cloud) salinan resit pelanggan untuk link pendek */
@@ -708,6 +825,11 @@
   async function route() {
     if (window.ReceiptExport) ReceiptExport.close();
     if (window.PhotoViewer) PhotoViewer.close();
+    if (scannerStop) scannerStop();
+    if ($('.wa-prompt')) {
+      $$('.wa-prompt').forEach((m) => m.remove());
+      document.body.classList.remove('modal-open');
+    }
     if (viewCleanup) {
       try {
         viewCleanup();
@@ -722,6 +844,15 @@
     window.scrollTo(0, 0);
     currentView = parts[0] || 'list';
     try {
+      if (MODE === 'waranti') {
+        if (parts[0] === 'w' && parts[1]) return await viewWJob(decodeURIComponent(parts[1]));
+        if (parts[0] === 't' && parts[1]) return await viewWToken(decodeURIComponent(parts[1]));
+        if (parts[0] === 'wclaim' && parts[1]) return await viewWClaim(decodeURIComponent(parts[1]));
+        if (parts[0] === 'wsiap' && parts[1]) return await viewWDone(decodeURIComponent(parts[1]));
+        if (parts[0] === 'job' && parts[1]) return location.replace('index.html#/job/' + parts[1]);
+        currentView = 'list';
+        return await viewWHome();
+      }
       if (!parts.length) return await viewList();
       if (parts[0] === 'baru') return await viewForm(undefined, new URLSearchParams(query));
       if (parts[0] === 'claim') return await viewClaimSearch();
@@ -1349,6 +1480,20 @@
           lookup();
         } else if (src) toast(`Waranti ${claimId} telah tamat – terima sebagai repair biasa`);
       }
+      // Dari app Waranti: waranti tamat -> terima sebagai repair baru (isi pelanggan & device)
+      const dariId = params && params.get('dari');
+      if (dariId && !claimId) {
+        const src = await DB.getJob(dariId).catch(() => null);
+        if (src) {
+          $('#form [name=name]').value = src.customer.name;
+          $('#form [name=phone]').value = src.customer.phone;
+          fillDevice(src);
+          const tiada = $('#form [name=intakeWarranty][value=tidak]');
+          if (tiada) tiada.checked = true;
+          lookup();
+          toast('Maklumat diisi dari ' + src.id);
+        }
+      }
     }
 
     const pPad = patternPad($('#patternPad'), R.patternSeq(j.device.passcode), (seq) => showPatternText(seq));
@@ -1424,12 +1569,18 @@
         return;
       }
       errBox.hidden = true;
+      if (!phoneLooksOk(fd.get('phone')) && !confirm(phoneWarn(fd.get('phone')))) {
+        f.querySelector('[name=phone]').focus();
+        return;
+      }
       const btn = f.querySelector('[type=submit]');
       btn.disabled = true;
       btn.textContent = 'Menyimpan…';
 
       const now = new Date().toISOString();
-      const data = Object.assign({}, job || {}, {
+      // Edit: gabung dengan data terkini (staff lain mungkin ubah status / log semasa borang dibuka)
+      const base = job ? await freshJob(job) : null;
+      const data = Object.assign({}, base || {}, {
         customer: { name: fd.get('name').trim(), phone: fd.get('phone').trim() },
         device: {
           brand: brandVal,
@@ -1456,7 +1607,7 @@
       localStorageSet('lastStaff', data.staff);
 
       if (job) {
-        const changes = diffJob(job, data);
+        const changes = diffJob(base, data);
         if (photosChanged) changes.push({ f: 'Gambar', from: String(origPhotoCount), to: String(photos.length) });
         if (!changes.length) {
           toast('Tiada perubahan');
@@ -1525,6 +1676,10 @@
       ${
         params && params.get('serah')
           ? `<div class="notice">✔ Serahan direkodkan.${
+              kadReady(job)
+                ? `<div class="notice-kad"><div><strong>🛡 Hantar Kad Waranti</strong> kepada pelanggan sekarang (link + QR untuk claim nanti).</div><button class="btn wa block big kad-send">📲 Hantar Kad Waranti ke WhatsApp</button></div>`
+                : ''
+            }${
               settings.reviewLink ? ` Minta pelanggan beri review Google sekarang? <button class="btn small primary review-btn" data-review="${esc(job.id)}">⭐ Minta review</button>` : ''
             }</div>`
           : ''
@@ -1589,6 +1744,15 @@
             <p class="small">${esc(warrantyText(job.pickup.warrantyDays, job.pickup.warrantyLabel))}${
                   warrantyUntil(job) ? ` · sehingga ${fmtDate(warrantyUntil(job).toISOString(), false)} ${warrantyActive(job) ? '<span class="w-ok">(aktif)</span>' : '<span class="muted">(tamat)</span>'}` : ''
                 }</p>
+            ${
+              kadReady(job)
+                ? `<div class="btn-col kad-btns">
+              <button class="btn wa block kad-send">📲 Hantar Kad Waranti</button>
+              <div class="btn-row"><a class="btn small" href="${esc(R.kadLink(job, settings))}" target="_blank" rel="noopener">👁 Lihat kad</a><button class="btn small kad-copy">🔗 Salin link kad</button></div>
+              <p class="small muted kad-sent-info">${esc(kadSentInfo(job))}</p>
+            </div>`
+                : ''
+            }
             ${warrantyActive(job) ? `<a class="btn small primary block" href="#/baru?claim=${encodeURIComponent(job.id)}">🛡 Buat claim waranti</a>` : ''}
             <details><summary class="small">Ubah tempoh waranti</summary>
               <form id="wForm" class="w-form">${warrantyField('w', job.pickup.warrantyDays || 0)}<button class="btn small primary" type="submit">Simpan</button></form>
@@ -1615,15 +1779,16 @@
         e.preventDefault();
         const war = readWarranty(new FormData(e.target), 'w');
         if (!war) return toast('Isi bilangan hari');
-        const before = warrantyText(job.pickup.warrantyDays, job.pickup.warrantyLabel);
+        const cur = await freshJob(job);
+        const before = warrantyText(cur.pickup.warrantyDays, cur.pickup.warrantyLabel);
         const after = warrantyText(war.days, war.label);
         if (before === after) return toast('Tiada perubahan');
-        job.pickup = Object.assign({}, job.pickup, { warrantyDays: war.days || '', warrantyLabel: war.label });
-        delete job.pickup.warrantyEnd;
-        job.updatedAt = new Date().toISOString();
-        addLog(job, 'edit', [{ f: 'Waranti', from: before, to: after }]);
+        cur.pickup = Object.assign({}, cur.pickup, { warrantyDays: war.days || '', warrantyLabel: war.label });
+        delete cur.pickup.warrantyEnd;
+        cur.updatedAt = new Date().toISOString();
+        addLog(cur, 'edit', [{ f: 'Waranti', from: before, to: after }]);
         try {
-          savedToast(await saveJob(job), 'Waranti dikemaskini');
+          savedToast(await saveJob(cur), 'Waranti dikemaskini');
         } catch (err) {
           return alert('Gagal simpan: ' + errMsg(err));
         }
@@ -1684,24 +1849,16 @@
       });
     }
 
-    const sendWa = (text) => {
-      window.open(`https://wa.me/${waPhone(job.customer.phone)}?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
-    };
-    const dev = [job.device.brand, job.device.model].filter(Boolean).join(' ');
+    const sendWa = (text) => waOpen(job.customer.phone, text);
 
     $('#btnWa').addEventListener('click', () => {
-      // Ikut status: job Siap -> mesej Siap; selain itu -> resit penerimaan
+      // Ikut status: job Siap -> mesej Siap; Diambil -> Kad Waranti; selain itu -> resit penerimaan
       if (job.status === 'siap') return sendWa(statusWaMsg(job, 'siap', ''));
-      sendWa(
-        `${greet(job.customer.name)}\n\nTerima kasih kerana memilih ${settings.name}. Device anda telah kami terima.\n\n` +
-          `No. Resit: *${job.id}*\nDevice: ${dev}\nMasalah: ${job.problem}\n` +
-          (job.estimate !== '' && job.estimate != null ? `Anggaran: ${money(job.estimate)}\n` : '') +
-          (job.deposit ? `Deposit: ${money(job.deposit)}\n` : '') +
-          `Status: ${R.statusInfo(job.status).label}\n\n` +
-          codeLine(job) +
-          `\nResit digital & status pembaikan:\n${link}\n\nSila simpan mesej ini sebagai bukti penghantaran device.`
-      );
+      if (kadReady(job)) return sendKad(job);
+      sendWa(receiptMsg(job));
     });
+    $$('.kad-send').forEach((b) => b.addEventListener('click', () => sendKad(job)));
+    $$('.kad-copy').forEach((b) => b.addEventListener('click', () => copyText(R.kadLink(job, settings), 'Link Kad Waranti disalin')));
     $('#btnCopy').addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(link);
@@ -1740,39 +1897,55 @@
         const status = fd.get('status');
         const note = fd.get('note').trim();
         const pic = fd.get('pic') || '';
-        const picChanged = pic !== (job.pic || '');
-        if (status === job.status && !note && !picChanged) {
+        const btn = stForm.querySelector('[type=submit]');
+        btn.disabled = true;
+        btn.textContent = 'Menyimpan…';
+        const reset = () => {
+          btn.disabled = false;
+          btn.textContent = 'Kemaskini';
+        };
+        // Guna data terkini (staff lain mungkin baru ubah job ini)
+        const cur = await freshJob(job);
+        const picChanged = pic !== (cur.pic || '');
+        if (status === cur.status && !note && !picChanged) {
+          reset();
           toast('Tiada perubahan');
           return;
         }
         const now = new Date().toISOString();
         const changes = [];
-        if (status !== job.status) changes.push({ f: 'Status', from: R.statusInfo(job.status).label, to: R.statusInfo(status).label });
+        if (status !== cur.status) changes.push({ f: 'Status', from: R.statusInfo(cur.status).label, to: R.statusInfo(status).label });
         if (note) changes.push({ f: 'Nota', from: '', to: note });
         if (picChanged) {
-          changes.push({ f: 'PIC repair', from: job.pic || '', to: pic || '(tiada)' });
-          job.pic = pic;
+          changes.push({ f: 'PIC repair', from: cur.pic || '', to: pic || '(tiada)' });
+          cur.pic = pic;
         }
-        const statusOrNote = status !== job.status || !!note;
-        addLog(job, statusOrNote ? 'status' : 'edit', changes);
-        job.status = status;
-        job.updatedAt = now;
-        // Tukar lokasi sahaja: tidak masuk timeline pelanggan & tiada WhatsApp
-        if (statusOrNote) job.history = (job.history || []).concat([{ status, at: now, note, by: me() }]);
-        // Buka WhatsApp SEBELUM simpan: browser (terutama iPhone) menyekat tetingkap
-        // yang dibuka selepas proses async, jadi mesej tidak keluar langsung.
-        if (statusOrNote && fd.get('notify')) {
-          sendWa(statusWaMsg(job, status, note));
-        }
+        const statusOrNote = status !== cur.status || !!note;
+        addLog(cur, statusOrNote ? 'status' : 'edit', changes);
+        cur.status = status;
+        cur.updatedAt = now;
+        // Tukar PIC sahaja: tidak masuk timeline pelanggan & tiada WhatsApp
+        if (statusOrNote) cur.history = (cur.history || []).concat([{ status, at: now, note, by: me() }]);
         let result;
         try {
-          result = await saveJob(job);
+          result = await saveJob(cur);
         } catch (err) {
-          alert('Gagal simpan: ' + errMsg(err));
+          reset();
+          alert('Gagal simpan: ' + errMsg(err) + '\n\nTekan OK, halaman akan dimuat semula dengan data terkini. Kemudian cuba lagi.');
+          route();
           return;
         }
         savedToast(result, 'Status dikemaskini');
-        route();
+        // Simpan DAHULU, baru buka WhatsApp (butang dalam tetingkap kecil = satu tekan lagi)
+        if (statusOrNote && fd.get('notify')) {
+          waPrompt({
+            title: `✅ Status disimpan: ${R.statusInfo(status).label}`,
+            info: `Hantar kemaskini kepada ${esc(cur.customer.name)} (${esc(cur.customer.phone)}).`,
+            phone: cur.customer.phone,
+            msg: statusWaMsg(cur, status, note),
+            onClose: route,
+          });
+        } else route();
       });
     }
   }
@@ -1898,6 +2071,15 @@
         b.innerHTML = '<strong>Sila lengkapkan:</strong> ' + errors.join(', ');
         return;
       }
+      // Guna data terkini (elak simpanan ditolak jika staff lain baru ubah job ini)
+      const cur = await freshJob(job);
+      if (cur.status === 'diambil') {
+        b.hidden = false;
+        b.textContent = 'Device ini sudah direkod diambil (mungkin oleh staff lain). Buka semula rekod.';
+        return;
+      }
+      Object.keys(job).forEach((k) => delete job[k]);
+      Object.assign(job, cur);
       const now = new Date().toISOString();
       job.pickup = {
         at: now,
@@ -2341,7 +2523,9 @@
           <h1>🛡 Claim waranti</h1>
           <p class="muted">Cari customer guna no. telefon, nama atau no. resit lama, kemudian tekan <strong>Claim</strong>.</p>
         </div>
+        <div class="hero-actions"><a class="btn primary" href="waranti.html">📷 Buka app Waranti (scan QR)</a></div>
       </section>
+      <div class="notice small">💡 <strong>App OGFIX Waranti</strong>: scan QR Kad Waranti pelanggan terus. Buka <strong>waranti.html</strong> dalam Safari → Share → <em>Add to Home Screen</em> untuk ikon sendiri.</div>
       <section class="card">
         <input type="search" id="cq" placeholder="No. telefon, nama atau no. resit lama…" value="${esc(claimQ)}" autocomplete="off">
         <div id="cres"><div class="empty">Memuatkan…</div></div>
@@ -2388,6 +2572,536 @@
     });
     draw();
     $('#cq').focus();
+  }
+
+  /* =====================================================================
+     APP MINI "OGFIX WARANTI" (waranti.html): scan QR Kad Waranti, semak,
+     buat claim. Guna database & login yang sama dengan app utama.
+     ===================================================================== */
+  let wQ = '';
+  let scannerStop = null;
+  let jsqrLoading = null;
+
+  function loadJsQR() {
+    if (window.jsQR) return Promise.resolve();
+    if (!jsqrLoading) {
+      jsqrLoading = new Promise((resolve, reject) => {
+        const sc = document.createElement('script');
+        sc.src = 'js/vendor/jsQR.min.js?v=' + APP_VERSION;
+        sc.onload = resolve;
+        sc.onerror = () => {
+          jsqrLoading = null;
+          reject(new Error('Gagal muat pengimbas QR. Semak internet.'));
+        };
+        document.head.appendChild(sc);
+      });
+    }
+    return jsqrLoading;
+  }
+
+  /* Teks dari QR -> { token } (link kad/resit cloud) atau { id } (no. resit / link mod tempatan) */
+  function parseScan(text) {
+    text = String(text || '').trim();
+    if (!text) return null;
+    if (/^[A-Z0-9]{2,8}-[A-Z0-9]{6}-[A-Z0-9]+$/i.test(text)) return { id: text.toUpperCase() };
+    try {
+      const u = new URL(text, location.href);
+      const t = /#\/t\/([A-Za-z0-9_-]+)/.exec(u.hash);
+      if (t) return { token: t[1] };
+      const id = u.searchParams.get('id');
+      if (id && /^[A-Za-z0-9_-]{8,}$/.test(id)) return { token: id };
+      const d = R.decodeCustomerHash(u.hash);
+      if (d && d.job && d.job.id) return { id: d.job.id };
+    } catch (e) {}
+    return null;
+  }
+
+  function decodeQR(ctx, w, h) {
+    const img = ctx.getImageData(0, 0, w, h);
+    const code = window.jsQR(img.data, w, h, { inversionAttempts: 'attemptBoth' });
+    return code ? code.data : '';
+  }
+
+  function openScanner() {
+    if (scannerStop) scannerStop();
+    const ov = document.createElement('div');
+    ov.className = 'scan-ov';
+    ov.innerHTML = `
+      <div class="scan-top"><button type="button" class="scan-x" aria-label="Tutup">✕</button><strong>Scan QR waranti</strong></div>
+      <div class="scan-view"><video playsinline muted autoplay></video><div class="scan-frame"><span class="scan-laser"></span></div></div>
+      <p class="scan-msg">Memulakan kamera…</p>
+      <div class="scan-acts"><label class="btn">🖼 Guna gambar / screenshot QR<input type="file" accept="image/*" hidden></label></div>`;
+    document.body.appendChild(ov);
+    document.body.classList.add('modal-open');
+    const video = ov.querySelector('video');
+    const msg = ov.querySelector('.scan-msg');
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    let stream = null;
+    let stopped = false;
+    let timer = 0;
+    let detector = null;
+    let busy = false;
+
+    const stop = () => {
+      stopped = true;
+      clearTimeout(timer);
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      ov.remove();
+      document.body.classList.remove('modal-open');
+      scannerStop = null;
+    };
+    scannerStop = stop;
+    const found = (text) => {
+      const r = parseScan(text);
+      if (!r) {
+        msg.textContent = '⚠️ QR ini bukan Kad Waranti / resit OGFIX. Cuba QR lain.';
+        return false;
+      }
+      if (navigator.vibrate) navigator.vibrate(80);
+      stop();
+      location.hash = r.token ? '#/t/' + encodeURIComponent(r.token) : '#/w/' + encodeURIComponent(r.id);
+      return true;
+    };
+    ov.querySelector('.scan-x').addEventListener('click', stop);
+
+    // Cara kedua: gambar / screenshot QR (jika kamera tidak dapat dibuka)
+    ov.querySelector('input[type=file]').addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      msg.textContent = 'Membaca gambar…';
+      try {
+        await loadJsQR();
+        const url = URL.createObjectURL(file);
+        const img = await new Promise((resolve, reject) => {
+          const im = new Image();
+          im.onload = () => resolve(im);
+          im.onerror = reject;
+          im.src = url;
+        });
+        const c2 = document.createElement('canvas');
+        const sc = Math.min(1, 1400 / Math.max(img.width, img.height));
+        c2.width = Math.round(img.width * sc);
+        c2.height = Math.round(img.height * sc);
+        const x2 = c2.getContext('2d', { willReadFrequently: true });
+        x2.drawImage(img, 0, 0, c2.width, c2.height);
+        URL.revokeObjectURL(url);
+        const text = decodeQR(x2, c2.width, c2.height);
+        if (!text) msg.textContent = '⚠️ QR tidak dijumpai dalam gambar. Pastikan QR jelas & tidak terpotong.';
+        else found(text);
+      } catch (err) {
+        msg.textContent = '⚠️ Gagal baca gambar: ' + errMsg(err);
+      }
+    });
+
+    const tick = async () => {
+      if (stopped) return;
+      if (!busy && video.readyState >= 2 && video.videoWidth) {
+        busy = true;
+        try {
+          const sc = Math.min(1, 720 / Math.max(video.videoWidth, video.videoHeight));
+          const w = Math.round(video.videoWidth * sc);
+          const h = Math.round(video.videoHeight * sc);
+          if (canvas.width !== w) canvas.width = w;
+          if (canvas.height !== h) canvas.height = h;
+          ctx.drawImage(video, 0, 0, w, h);
+          let text = '';
+          if (detector) {
+            const codes = await detector.detect(canvas);
+            text = codes && codes[0] ? codes[0].rawValue : '';
+          } else if (window.jsQR) text = decodeQR(ctx, w, h);
+          if (text && found(text)) return;
+        } catch (e) {
+          /* cuba lagi frame seterusnya */
+        }
+        busy = false;
+      }
+      timer = setTimeout(tick, 120);
+    };
+
+    (async () => {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        msg.textContent = 'Kamera tidak dapat dibuka di sini. Guna butang gambar di bawah, atau cari manual.';
+        loadJsQR().catch(() => {});
+        return;
+      }
+      try {
+        if ('BarcodeDetector' in window) {
+          try {
+            const fm = await window.BarcodeDetector.getSupportedFormats();
+            if (fm.includes('qr_code')) detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+          } catch (e) {}
+        }
+        const libs = detector ? Promise.resolve() : loadJsQR();
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+        if (stopped) return stream.getTracks().forEach((t) => t.stop());
+        video.srcObject = stream;
+        await video.play().catch(() => {});
+        await libs;
+        msg.textContent = 'Halakan kamera pada QR dalam phone pelanggan';
+        tick();
+      } catch (err) {
+        const denied = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
+        msg.textContent = denied
+          ? '⚠️ Kamera tidak dibenarkan. Benarkan akses kamera untuk app ini (iPhone: Tetapan → Safari → Kamera → Benarkan), atau guna butang gambar di bawah.'
+          : '⚠️ Tidak dapat buka kamera (' + errMsg(err) + '). Guna butang gambar di bawah.';
+        loadJsQR().catch(() => {});
+      }
+    })();
+  }
+
+  function wItem(j) {
+    const dev = [j.device.brand, j.device.model].filter(Boolean).join(' ');
+    return `<a class="w-item" href="#/w/${encodeURIComponent(j.id)}">
+      <div><strong>${esc(dev)}</strong> <span class="small muted">· ${esc(j.id)}</span></div>
+      <div class="small">${esc(j.customer.name)} · ${esc(j.customer.phone)}</div>
+      <div class="small">${j.status === 'diambil' ? warrantyBadge(j) : badge(j.status) + (j.warrantyOf ? ' <span class="kod">🛡 Claim</span>' : '')}</div>
+    </a>`;
+  }
+
+  async function viewWHome() {
+    app.innerHTML = `
+      <section class="w-home">
+        <button type="button" class="w-scan" id="btnScan"><span class="w-scan-ic">📷</span>SCAN QR WARANTI</button>
+        <label class="w-search">Atau cari manual
+          <input type="search" id="wq" placeholder="No. telefon, nama atau no. resit…" value="${esc(wQ)}" autocomplete="off">
+        </label>
+        <div id="wres"></div>
+      </section>
+      <section class="card w-claims"><h3>🛠 Claim sedang dibaiki</h3><div id="wclaims"><div class="empty">Memuatkan…</div></div></section>
+      <p class="center small"><a href="index.html">↗ Buka app utama (Terima Device)</a></p>`;
+    $('#btnScan').addEventListener('click', openScanner);
+    let all = [];
+    const drawRes = () => {
+      const q = wQ.trim().toLowerCase();
+      const qd = q.replace(/\D/g, '');
+      if (!q) {
+        $('#wres').innerHTML = '';
+        return;
+      }
+      const list = all
+        .filter((j) => {
+          if (!(j.status === 'diambil' && j.pickup) && !j.warrantyOf) return false;
+          const hay = [j.id, j.customer.name, j.customer.phone, j.device.brand, j.device.model].join(' ').toLowerCase();
+          return hay.includes(q) || (qd.length >= 3 && (normPhone(j.customer.phone).includes(qd) || hay.replace(/\D/g, '').includes(qd)));
+        })
+        .sort((a, b) => warrantyActive(b) - warrantyActive(a) || ((b.pickup && b.pickup.at) || b.createdAt).localeCompare((a.pickup && a.pickup.at) || a.createdAt));
+      $('#wres').innerHTML = `<p class="small muted">${list.length} rekod ditemui${list.length > 30 ? ' (30 terbaru dipapar)' : ''}</p>` +
+        (list.length ? `<div class="w-list">${list.slice(0, 30).map(wItem).join('')}</div>` : '<div class="empty">Tiada rekod. Semak ejaan, atau cari guna no. telefon.</div>');
+    };
+    const drawClaims = () => {
+      const open = all.filter((j) => j.warrantyOf && j.status !== 'diambil').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      $('#wclaims').innerHTML = open.length ? `<div class="w-list">${open.map(wItem).join('')}</div>` : '<p class="small muted">Tiada claim dalam proses.</p>';
+    };
+    const refresh = async () => {
+      all = await DB.allJobs({ full: CLOUD });
+      if (currentView !== 'list' || !$('#wres')) return;
+      drawRes();
+      drawClaims();
+    };
+    listRefresh = refresh;
+    let t;
+    $('#wq').addEventListener('input', (e) => {
+      wQ = e.target.value;
+      clearTimeout(t);
+      t = setTimeout(drawRes, 200);
+    });
+    await refresh();
+  }
+
+  async function viewWToken(token) {
+    app.innerHTML = '<div class="empty">Mencari kad waranti…</div>';
+    const job = await DB.findByToken(token);
+    if (job) return location.replace('#/w/' + encodeURIComponent(job.id));
+    app.innerHTML = `<div class="card"><h2>Kad tidak dijumpai</h2>
+      <p>QR ini tidak sepadan dengan mana-mana rekod. Mungkin rekod telah dipadam.</p>
+      <div class="btn-col"><a class="btn primary" href="#/">← Kembali</a></div></div>`;
+  }
+
+  async function viewWJob(id) {
+    let job = await DB.getJob(id);
+    if (!job) {
+      app.innerHTML = `<div class="card"><h2>Rekod tidak dijumpai</h2><p>${esc(id)}</p><a class="btn primary" href="#/">← Kembali</a></div>`;
+      return;
+    }
+    // Rekod lama tanpa token: jana sekali supaya Kad Waranti boleh dihantar
+    if (CLOUD && !job.receiptToken) {
+      try {
+        const cur = await freshJob(job);
+        cur.receiptToken = R.newReceiptToken();
+        addLog(cur, 'resit', []);
+        await saveJob(cur);
+        job = cur;
+      } catch (err) {
+        console.warn('jana token', err);
+      }
+    }
+    const all = await DB.allJobs({ full: CLOUD });
+    if (currentView !== 'w') return;
+    const claims = all.filter((x) => x.warrantyOf === job.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const openClaim = claims.find((c) => c.status !== 'diambil');
+    const orig = job.warrantyOf ? all.find((x) => x.id === job.warrantyOf) : null;
+    const w = R.warrantyInfo(job);
+    const pk = job.pickup || {};
+    const date = (d) => fmtDate(d.toISOString(), false);
+    const banner = {
+      aktif: `<div class="w-banner ok"><b>✅ WARANTI AKTIF</b>Tamat ${w.end && date(w.end)} · <strong>${w.daysLeft === 1 ? 'hari terakhir' : w.daysLeft + ' hari lagi'}</strong></div>`,
+      tamat: `<div class="w-banner no"><b>❌ WARANTI TAMAT</b>Tamat ${w.end && date(w.end)} · lepas ${w.daysAgo} hari</div>`,
+      tiada: `<div class="w-banner none"><b>TIADA WARANTI</b>Device ini diserahkan tanpa waranti</div>`,
+      belum: `<div class="w-banner none"><b>BELUM DIAMBIL</b>Status sekarang: ${esc(R.statusInfo(job.status).label)}</div>`,
+    }[w.state];
+    const dev = [job.device.brand, job.device.model].filter(Boolean).join(' ');
+    const rowKv = (k, v) => (v === '' || v == null ? '' : `<div class="kv"><span>${esc(k)}</span><strong>${v}</strong></div>`);
+
+    let actions = '';
+    if (w.state === 'aktif') {
+      actions = `<a class="btn claim-go block big" href="#/wclaim/${encodeURIComponent(job.id)}">🛠 BUAT CLAIM</a>`;
+    } else if (w.state === 'belum') {
+      actions = `<a class="btn primary block big" href="index.html#/job/${encodeURIComponent(job.id)}">↗ Buka dalam app utama</a>`;
+    } else {
+      actions = `<div class="w-note">${w.state === 'tamat' ? 'Waranti dah tamat.' : 'Tiada waranti.'} Boleh terima sebagai <strong>repair baru</strong> (berbayar).</div>
+        <a class="btn primary block big" href="index.html#/baru?dari=${encodeURIComponent(job.id)}">＋ Terima sebagai repair baru</a>`;
+    }
+
+    app.innerHTML = `
+      <p class="w-back"><a href="#/">‹ Kembali</a></p>
+      <div class="w-job">
+        ${banner}
+        ${openClaim ? `<div class="w-warn">⚠️ Ada claim belum selesai: <a href="#/w/${encodeURIComponent(openClaim.id)}"><strong>${esc(openClaim.id)}</strong></a> (${esc(R.statusInfo(openClaim.status).label)}). Pastikan bukan claim berulang.</div>` : ''}
+        <div class="card">
+          <div class="w-dev">${esc([dev, job.device.color].filter(Boolean).join(' · '))}</div>
+          <div class="small muted">Resit ${esc(job.id)} · ${esc(job.customer.name)} · ${esc(job.customer.phone)}</div>
+          <div class="w-kv">
+            ${rowKv(pk.note ? 'Kerja dibuat' : 'Masalah', esc(pk.note || job.problem))}
+            ${job.pickup ? rowKv('Harga akhir', money(pk.finalPrice)) : ''}
+            ${rowKv('PIC', esc(job.pic || '-'))}
+            ${rowKv('Diterima', fmtDate(job.createdAt, false))}
+            ${job.pickup ? rowKv('Diambil', fmtDate(pk.at, false)) : ''}
+            ${w.end ? rowKv('Waranti', esc(w.label) + ' · hingga ' + date(w.end)) : ''}
+          </div>
+        </div>
+        <div class="card">
+          <h3>Sejarah claim</h3>
+          ${orig || job.warrantyOf ? `<p class="small">🛡 Job ini ialah claim untuk <a href="#/w/${encodeURIComponent(job.warrantyOf)}"><strong>${esc(job.warrantyOf)}</strong></a>${orig && orig.pic ? ` (dibaiki oleh ${esc(orig.pic)})` : ''}</p>` : ''}
+          ${
+            claims.length
+              ? `<div class="w-list">${claims.map(wItem).join('')}</div>`
+              : '<p class="small muted">Tiada claim sebelum ni.</p>'
+          }
+        </div>
+        ${actions}
+        ${
+          kadReady(job)
+            ? `<button class="btn wa block kad-send">📲 Hantar Kad Waranti</button><p class="small muted center kad-sent-info">${esc(kadSentInfo(job))}</p>`
+            : ''
+        }
+        <div class="btn-row w-more">
+          <a class="btn" href="${esc(customerLink(job, settings))}" target="_blank" rel="noopener">📄 Lihat resit</a>
+          ${job.status === 'diambil' ? `<a class="btn" href="${esc(R.kadLink(job, settings))}" target="_blank" rel="noopener">🛡 Lihat kad</a>` : ''}
+          <a class="btn" href="index.html#/job/${encodeURIComponent(job.id)}">↗ App utama</a>
+        </div>
+      </div>`;
+    $$('.kad-send').forEach((b) => b.addEventListener('click', () => sendKad(job)));
+  }
+
+  async function viewWClaim(id) {
+    const src = await DB.getJob(id);
+    if (!src) throw new Error('Rekod tidak dijumpai: ' + id);
+    const w = R.warrantyInfo(src);
+    if (w.state !== 'aktif') {
+      app.innerHTML = `<div class="card"><h2>Tidak boleh claim</h2><p>Waranti ${esc(src.id)} ${w.state === 'tamat' ? 'telah tamat' : 'tidak aktif'}.</p>
+        <div class="btn-col"><a class="btn primary" href="#/w/${encodeURIComponent(src.id)}">← Kembali</a></div></div>`;
+      return;
+    }
+    const dev = [src.device.brand, src.device.model].filter(Boolean).join(' ');
+    const checks = (name, options) =>
+      options.map((o) => `<label class="check"><input type="checkbox" name="${name}" value="${esc(o)}"><span>${esc(o)}</span></label>`).join('');
+    let photos = [];
+    app.innerHTML = `
+      <p class="w-back"><a href="#/w/${encodeURIComponent(src.id)}">‹ Kembali</a></p>
+      <form id="cform" class="card form w-cform" novalidate>
+        <div class="w-cfor">
+          <div class="small muted">Claim waranti untuk</div>
+          <div class="w-dev">${esc(dev)} · ${esc(src.id)}</div>
+          <div class="small w-ok">✅ Waranti aktif, ${w.daysLeft === 1 ? 'hari terakhir' : w.daysLeft + ' hari lagi'}${src.pic ? ` · dibaiki oleh ${esc(src.pic)}` : ''}</div>
+        </div>
+        <div class="grid2">
+          <label>Nama pelanggan *<input name="name" required value="${esc(src.customer.name)}" autocomplete="off"></label>
+          <label>No. telefon (WhatsApp) *<input name="phone" type="tel" required inputmode="tel" value="${esc(src.customer.phone)}"></label>
+        </div>
+        <label>Masalah sekarang *<textarea name="problem" rows="3" required placeholder="cth: LCD bergaris hijau sebelah kanan, touch ok"></textarea></label>
+        <div class="pc-block">
+          <div class="sig-label">Kunci skrin device (untuk ujian)</div>
+          <div class="seg">
+            <label><input type="radio" name="pcType" value="none" checked><span>Tiada</span></label>
+            <label><input type="radio" name="pcType" value="pin"><span>PIN / Kata laluan</span></label>
+            <label><input type="radio" name="pcType" value="pattern"><span>Pattern</span></label>
+          </div>
+          <div id="pcPin" hidden><input name="passcode" autocomplete="off" placeholder="cth: 123456"></div>
+          <div id="pcPattern" hidden>
+            <div class="pattern-pad" id="patternPad"></div>
+            <div class="pattern-info"><span id="patternText" class="small"></span><button type="button" class="btn small" id="patternClear">Lukis semula</button></div>
+          </div>
+        </div>
+        <label>Gambar device (pilihan)<input type="file" id="photoInput" accept="image/*" capture="environment" multiple></label>
+        <div class="photos" id="photoPreview"></div>
+        <details class="w-extra"><summary>Aksesori & keadaan fizikal (pilihan)</summary>
+          <div class="checks">${checks('acc', ACCESSORIES)}</div>
+          <div class="checks">${checks('cond', CONDITIONS)}</div>
+        </details>
+        <div class="grid2">
+          <label>PIC repair<select name="pic">${picOptions(src.pic || '')}</select></label>
+          <label>Anggaran siap<input name="eta" type="date"></label>
+        </div>
+        <label>Diterima oleh (staff)<input name="staff" value="${esc(localStorageGet('lastStaff') || me())}"></label>
+        <details class="terms-box"><summary>Baca Terma & Syarat</summary><ol>${String(settings.terms || '')
+          .split('\n')
+          .filter((t) => t.trim())
+          .map((t) => `<li>${esc(t)}</li>`)
+          .join('')}</ol></details>
+        <label class="check"><input type="checkbox" name="agree" required><span>Pelanggan telah membaca dan bersetuju dengan terma & syarat.</span></label>
+        <div class="sig-wrap">
+          <div class="sig-label">Tandatangan pelanggan *</div>
+          <canvas id="sig" class="sig-pad"></canvas>
+          <button type="button" class="btn small" id="sigClear">Padam tandatangan</button>
+        </div>
+        <div class="form-error" id="formError" hidden></div>
+        <button class="btn primary block big" type="submit">💾 Simpan claim</button>
+        <p class="small muted center">Data pelanggan & device diisi automatik dari resit ${esc(src.id)}. Harga RM0.</p>
+      </form>`;
+
+    const pPad = patternPad($('#patternPad'), [], (seq) => showPat(seq));
+    const showPat = (seq) =>
+      ($('#patternText').textContent = seq.length ? `Pattern: ${seq.join(' → ')}${seq.length < 4 ? ' (minimum 4 titik)' : ''}` : 'Minta pelanggan lukis pattern di atas dengan jari');
+    showPat([]);
+    $('#patternClear').addEventListener('click', () => pPad.clear());
+    const showPc = () => {
+      const t = ($('#cform [name=pcType]:checked') || {}).value || 'none';
+      $('#pcPin').hidden = t !== 'pin';
+      $('#pcPattern').hidden = t !== 'pattern';
+    };
+    $$('#cform [name=pcType]').forEach((r) => r.addEventListener('change', showPc));
+    const pad = signaturePad($('#sig'));
+    $('#sigClear').addEventListener('click', () => pad.clear());
+    const drawPhotos = () =>
+      ($('#photoPreview').innerHTML = photos.map((p, i) => `<div class="ph"><img src="${p}" alt=""><button type="button" data-i="${i}" title="Buang">✕</button></div>`).join(''));
+    $('#photoPreview').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-i]');
+      if (!b) return;
+      photos.splice(Number(b.dataset.i), 1);
+      drawPhotos();
+    });
+    $('#photoInput').addEventListener('change', async (e) => {
+      for (const f of Array.from(e.target.files || [])) {
+        try {
+          photos.push(await resizeImage(f));
+        } catch (err) {
+          toast('Gagal baca gambar');
+        }
+      }
+      e.target.value = '';
+      drawPhotos();
+    });
+
+    $('#cform').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const fd = new FormData(f);
+      const errors = [];
+      if (!fd.get('name').trim()) errors.push('Nama pelanggan');
+      if (fd.get('phone').replace(/\D/g, '').length < 9) errors.push('No. telefon yang sah');
+      if (!fd.get('problem').trim()) errors.push('Masalah sekarang');
+      const pcType = fd.get('pcType') || 'none';
+      const patSeq = pPad.get();
+      if (pcType === 'pattern' && patSeq.length < 4) errors.push('Pattern (minimum 4 titik)');
+      if (pcType === 'pin' && !fd.get('passcode').trim()) errors.push('PIN / kata laluan');
+      if (!fd.get('agree')) errors.push('Persetujuan terma & syarat');
+      if (pad.isEmpty()) errors.push('Tandatangan pelanggan');
+      const errBox = $('#formError');
+      if (errors.length) {
+        errBox.hidden = false;
+        errBox.innerHTML = '<strong>Sila lengkapkan:</strong> ' + errors.map(esc).join(', ');
+        errBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+      errBox.hidden = true;
+      if (!phoneLooksOk(fd.get('phone')) && !confirm(phoneWarn(fd.get('phone')))) return;
+      const btn = f.querySelector('[type=submit]');
+      btn.disabled = true;
+      btn.textContent = 'Menyimpan…';
+      const now = new Date().toISOString();
+      const staff = fd.get('staff').trim();
+      localStorageSet('lastStaff', staff);
+      const data = {
+        customer: { name: fd.get('name').trim(), phone: fd.get('phone').trim() },
+        device: {
+          brand: src.device.brand || '',
+          model: src.device.model || '',
+          color: src.device.color || '',
+          imei: src.device.imei || '',
+          passcode: pcType === 'pin' ? fd.get('passcode').trim() : pcType === 'pattern' ? 'P:' + patSeq.join('-') : '',
+        },
+        accessories: fd.getAll('acc'),
+        accessoriesOther: '',
+        condition: fd.getAll('cond'),
+        conditionNote: '',
+        problem: `Claim waranti (${src.id}): ${fd.get('problem').trim()}`,
+        estimate: 0,
+        deposit: 0,
+        eta: fd.get('eta') || '',
+        staff,
+        pic: fd.get('pic') || '',
+        intakeWarranty: 'kedai',
+        notes: '',
+        updatedAt: now,
+        createdAt: now,
+        status: 'diterima',
+        history: [{ status: 'diterima', at: now, note: `Claim waranti untuk ${src.id}`, by: me() || staff }],
+        signIn: pad.toDataURL(),
+        agreed: true,
+        pickup: null,
+        warrantyOf: src.id,
+      };
+      try {
+        data.id = await nextId();
+        data.pickupCode = await newPickupCode();
+        addLog(data, 'cipta', (photos.length ? [{ f: 'Gambar', from: '', to: String(photos.length) }] : []).concat([{ f: 'Claim waranti', from: '', to: src.id }]));
+        const result = await saveJob(data, photos);
+        savedToast(result, 'Claim disimpan');
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = '💾 Simpan claim';
+        errBox.hidden = false;
+        errBox.textContent = 'Gagal simpan: ' + errMsg(err) + ' Cuba kurangkan bilangan gambar.';
+        return;
+      }
+      location.hash = '#/wsiap/' + encodeURIComponent(data.id);
+    });
+  }
+
+  async function viewWDone(id) {
+    const job = await DB.getJob(id);
+    if (!job) throw new Error('Rekod tidak dijumpai: ' + id);
+    app.innerHTML = `
+      <div class="card w-done">
+        <div class="w-done-ic">✓</div>
+        <h2>Claim disimpan</h2>
+        <p class="muted">${esc([job.device.brand, job.device.model].filter(Boolean).join(' '))} · ${esc(job.customer.name)}</p>
+        <div class="w-kv">
+          <div class="kv"><span>No. resit claim</span><strong>${esc(job.id)}</strong></div>
+          <div class="kv"><span>Claim untuk</span><strong>${esc(job.warrantyOf || '-')}</strong></div>
+          <div class="kv"><span>PIC</span><strong>${esc(job.pic || '-')}</strong></div>
+        </div>
+        ${job.pickupCode ? `<div class="notice-code">✍️ Tulis <strong>${esc(job.pickupCode)}</strong> pada sticker / kertas dan lekat pada device.</div>` : ''}
+        <button class="btn wa block big" id="btnWaR">📲 Hantar resit claim ke WhatsApp</button>
+        <div class="btn-row w-more">
+          <a class="btn" href="index.html#/job/${encodeURIComponent(job.id)}">↗ Buka dalam app utama</a>
+          <a class="btn" href="#/">← Kembali ke Waranti</a>
+        </div>
+        <p class="small muted">Claim ini dah masuk Senarai & Kerja saya dalam app utama. Technician repair macam biasa.</p>
+      </div>`;
+    $('#btnWaR').addEventListener('click', () => waOpen(job.customer.phone, receiptMsg(job)));
   }
 
   /* ---------------- kerja saya (technician) ---------------- */
@@ -2496,12 +3210,10 @@
           : '');
     };
 
-    let mineMap = new Map();
     const refresh = async () => {
       const jobs = await DB.allJobs();
       const kt = settings.showTargetToTech !== false && mine ? await shopTarget(monthKey(new Date())) : null;
       if (currentView !== 'saya' || !$('#mineBody')) return;
-      mineMap = new Map(jobs.map((j) => [j.id, j]));
       draw(jobs, kt);
     };
     listRefresh = refresh;
@@ -2523,19 +3235,26 @@
         return refresh();
       }
       const status = act.dataset.act;
-      const j = cachedCopy(mineMap, act.dataset.id) || (await DB.getJob(act.dataset.id));
-      if (!j) return;
-      // Siap: maklumkan pelanggan terus (WhatsApp dibuka dahulu supaya tidak disekat browser)
-      if (status === 'siap') {
-        window.open(`https://wa.me/${waPhone(j.customer.phone)}?text=${encodeURIComponent(statusWaMsg(j, 'siap', ''))}`, '_blank', 'noopener');
-      }
       act.disabled = true;
+      // Data terkini (bukan salinan lama) supaya simpanan tidak ditolak server
+      const j = await DB.getJob(act.dataset.id);
+      if (!j) return refresh();
       try {
         savedToast(await applyStatus(j, status, ''), `${j.id}: ${R.statusInfo(status).label}`);
       } catch (err) {
-        alert('Gagal simpan: ' + errMsg(err));
+        alert('Gagal simpan: ' + errMsg(err) + '\nCuba sekali lagi.');
+        return refresh();
       }
       refresh();
+      // Siap: simpan dahulu, kemudian satu tekan untuk maklumkan pelanggan
+      if (status === 'siap') {
+        waPrompt({
+          title: `✅ ${j.id} ditanda Siap`,
+          info: `Maklumkan ${esc(j.customer.name)} (${esc(j.customer.phone)}) device dah siap.`,
+          phone: j.customer.phone,
+          msg: statusWaMsg(j, 'siap', ''),
+        });
+      }
     });
 
     await refresh();
@@ -3228,7 +3947,10 @@
     if (bs) bs.textContent = `${settings.name} / Repair desk`;
     const sl = $('#bandSlogan');
     if (sl) sl.textContent = settings.slogan || '';
-    document.title = settings.name + ' – Terima Device';
+    if (MODE === 'waranti') {
+      if (bs) bs.textContent = `${settings.name} / Waranti`;
+      document.title = settings.name + ' – Waranti';
+    } else document.title = settings.name + ' – Terima Device';
   }
 
   async function loadSettings() {
@@ -3245,7 +3967,7 @@
   /* ---------------- start ---------------- */
   /* ---------- semakan versi: pastikan semua telefon guna versi terbaru ----------
      Bila kemaskini app: naikkan APP_VERSION, version.json dan ?v= dalam index.html/resit.html */
-  const APP_VERSION = '26';
+  const APP_VERSION = '27';
 
   async function latestVersion() {
     try {
@@ -3309,6 +4031,11 @@
     }
     DB.onChange(() => {
       if (ready && ['list', 'saya'].includes(currentView) && listRefresh) listRefresh();
+    });
+    // Simpanan yang ditolak server SELEPAS app papar "akan sync": beritahu staff
+    DB.onWriteError((err, label) => {
+      alert(`⚠️ Perubahan ${label ? 'pada ' + label + ' ' : ''}GAGAL disimpan ke server.\n\n${errMsg(err)}\n\nBuka semula rekod itu dan cuba lagi.`);
+      if (ready) route();
     });
     DB.onAuth((u) => enterSession(u));
   }

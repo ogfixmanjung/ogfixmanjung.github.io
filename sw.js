@@ -1,9 +1,11 @@
 /* Service worker: membolehkan app dibuka tanpa internet (offline). */
-const CACHE = 'ogfix-v26';
+const CACHE = 'ogfix-v27';
 const ASSETS = [
   './',
   './index.html',
   './resit.html',
+  './waranti.html',
+  './kad.html',
   './css/style.css',
   './js/config.js',
   './js/db-local.js',
@@ -14,9 +16,13 @@ const ASSETS = [
   './js/logo.js',
   './js/export.js',
   './js/viewer.js',
+  './js/vendor/qrcode.min.js',
+  './js/vendor/jsQR.min.js',
   './img/favicon.png',
   './img/icon-192.png',
   './manifest.webmanifest',
+  './waranti.webmanifest',
+  './img/waranti-192.png',
 ];
 
 self.addEventListener('install', (e) => {
