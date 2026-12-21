@@ -339,6 +339,7 @@
     resit: 'Link resit / kod ambil dijana',
     review: 'Review Google diminta',
     kad: 'Kad Waranti dihantar',
+    rak: 'Semak rak: device ada dalam rak',
   };
 
   function renderLog(job) {
@@ -730,6 +731,74 @@
     const d = daysSince(lastMove(job));
     return d >= Number(settings.lateDays || 2) ? d : 0;
   }
+
+  /* ---------- semak rak: device Siap/Batal yang belum direkod serahan ---------- */
+  const todayYmd = () => ymd(new Date());
+  const inRackStatus = (j) => ['siap', 'batal'].includes(j.status);
+  const rackToday = (j) => !!(j.rackCheck && j.rackCheck.at && ymd(new Date(j.rackCheck.at)) === todayYmd());
+  let rackRedraw = null; // dipanggil selepas tanda "ada dalam rak"
+
+  function rackItem(j) {
+    const dev = esc([j.device.brand, j.device.model].filter(Boolean).join(' '));
+    const checked = rackToday(j);
+    const t = checked ? new Date(j.rackCheck.at) : null;
+    return `<li class="${checked ? 'rack-ok' : ''}">
+      <a href="#/job/${encodeURIComponent(j.id)}" class="remind-main">
+        <strong>${esc(j.id)}</strong> · ${dev}${j.pickupCode ? ` <span class="kod">🔑 ${esc(j.pickupCode)}</span>` : ''}
+        <div class="small">${esc(j.customer.name)} · ${badge(j.status)} · ${daysSince(readySince(j))} hari</div>
+        ${checked ? `<div class="small rack-done">✔ Ada dalam rak · ${pad2(t.getHours())}:${pad2(t.getMinutes())}${j.rackCheck.by ? ' · ' + esc(j.rackCheck.by) : ''}</div>` : ''}
+      </a>
+      <div class="rack-btns">
+        <a class="btn small primary" href="#/ambil/${encodeURIComponent(j.id)}">🤝 Dah diambil</a>
+        ${checked ? '' : `<button type="button" class="btn small" data-rack="${esc(j.id)}">📦 Ada dalam rak</button>`}
+      </div>
+    </li>`;
+  }
+
+  /* Kad semak rak. title: tajuk; jobs: semua job */
+  function rackCardHtml(jobs, opts = {}) {
+    const list = jobs.filter(inRackStatus).sort((a, b) => rackToday(a) - rackToday(b) || String(readySince(a)).localeCompare(String(readySince(b))));
+    if (!list.length) return opts.emptyHtml || '';
+    const left = list.filter((j) => !rackToday(j));
+    return `<details class="card rack-card ${left.length ? '' : 'all-ok'}" ${left.length && opts.open !== false ? 'open' : ''}>
+      <summary><h3>📦 ${esc(opts.title || 'Semak Rak Hari Ini')}</h3><span class="small">${
+        left.length ? `<b>${left.length}</b> belum disemak dari ${list.length} device Siap / Batal` : `✅ Semua ${list.length} device dah disemak hari ni`
+      }</span></summary>
+      <p class="small muted rack-help">${esc(
+        opts.help || 'Pastikan setiap device ada dalam rak. Kalau customer dah ambil, tekan "Dah diambil" untuk rekod serahan.'
+      )}</p>
+      <ul class="remind-list rack-list">${list.map(rackItem).join('')}</ul>
+      ${left.length > 1 ? `<button type="button" class="btn small block" data-rack-all="${esc(left.map((j) => j.id).join(','))}">✔ Semua ${left.length} yang tinggal ada dalam rak</button>` : ''}
+    </details>`;
+  }
+
+  async function markRack(id) {
+    const cur = await DB.getJob(id);
+    if (!cur || !inRackStatus(cur)) return null;
+    const f = JSON.parse(JSON.stringify(cur));
+    f.rackCheck = { at: new Date().toISOString(), by: me() || actor() || '' };
+    f.updatedAt = f.rackCheck.at;
+    addLog(f, 'rak', []);
+    return saveJob(f);
+  }
+
+  document.addEventListener('click', async (e) => {
+    const one = e.target.closest('[data-rack]');
+    const all = e.target.closest('[data-rack-all]');
+    if (!one && !all) return;
+    e.preventDefault();
+    const ids = one ? [one.dataset.rack] : all.dataset.rackAll.split(',').filter(Boolean);
+    if (all && !confirm(`Tanda ${ids.length} device sebagai ADA dalam rak?\n\nPastikan semua memang ada di rak.`)) return;
+    (one || all).disabled = true;
+    let res = 'saved';
+    try {
+      for (const id of ids) res = (await markRack(id)) || res;
+      savedToast(res, ids.length > 1 ? `${ids.length} device ditanda ada dalam rak` : 'Ditanda ada dalam rak');
+    } catch (err) {
+      alert('Gagal simpan: ' + errMsg(err));
+    }
+    if (rackRedraw) rackRedraw();
+  });
 
   function needsReminder(job) {
     return ['siap', 'batal'].includes(job.status) && daysSince(readySince(job)) >= Number(settings.remindDays || 3);
@@ -1195,6 +1264,7 @@
       </section>
       <div class="tiles" id="stats"></div>
       <div id="stuck"></div>
+      <div id="rack"></div>
       <div id="remind"></div>
       <section class="card list-card">
         <div class="list-head"><div><h2>Senarai kerja</h2><div class="small muted" id="listCount"></div></div></div>
@@ -1288,6 +1358,8 @@
               )
               .join('')}</ul></details>`
         : '';
+      // Kad "Semak rak"
+      $('#rack').innerHTML = rackCardHtml(jobs, { open: listFilter.rackOpen !== false });
       // Kad "Belum diambil"
       const late = jobs
         .filter(needsReminder)
@@ -1390,6 +1462,8 @@
     });
     $('#remind').addEventListener('toggle', (e) => (listFilter.remindOpen = e.target.open), true);
     $('#stuck').addEventListener('toggle', (e) => (listFilter.stuckOpen = e.target.open), true);
+    $('#rack').addEventListener('toggle', (e) => (listFilter.rackOpen = e.target.open), true);
+    rackRedraw = () => currentView === 'list' && refresh();
     $('#remind').addEventListener('click', async (e) => {
       const b = e.target.closest('button[data-remind]');
       if (!b) return;
@@ -2472,6 +2546,7 @@
         </div>
       </section>
       <div class="kp-screen" id="kpLock"></div>
+      <div class="kp-screen" id="kpRack"></div>
       <div class="kp-layout kp-screen">
         <section class="card kp-form-card">
           <h2>Isi kutipan</h2>
@@ -2511,6 +2586,35 @@
 
     const form = $('#kpForm');
     const locked = () => !!data.sah && !owner;
+    // Peringatan: sebelum tutup kedai, pastikan device yang diambil hari ni dah direkod serahan
+    let rackSeq = 0;
+    let rackFocus = false; // selepas simpan kutipan: buka & serlahkan kad semak rak
+    const drawRack = async () => {
+      const seq = ++rackSeq;
+      if (kpDate !== today) return ($('#kpRack').innerHTML = '');
+      const jobs = await DB.allJobs().catch(() => []);
+      if (seq !== rackSeq || currentView !== 'kutipan' || !$('#kpRack')) return;
+      const picked = jobs.filter((j) => j.status === 'diambil' && j.pickup && j.pickup.at && ymd(new Date(j.pickup.at)) === today);
+      const paid = picked.reduce((t, j) => t + (Number(j.pickup.paid) || 0), 0);
+      $('#kpRack').innerHTML =
+        `<div class="card kp-pickup"><h3>🤝 Serahan hari ini</h3><p class="small">${
+          picked.length ? `<b>${picked.length}</b> device direkod diambil hari ini · bayaran direkod <b>${money(paid)}</b>` : 'Belum ada serahan direkod hari ini.'
+        }</p></div>` +
+        rackCardHtml(jobs, {
+          title: 'Sebelum tutup kedai: semak rak',
+          help: 'Ada customer ambil device hari ni tapi staff lupa rekod? Semak rak. Device yang tiada dalam rak: tekan "Dah diambil" dan rekod serahan supaya kutipan & komisen tepat.',
+        });
+      if (rackFocus) {
+        rackFocus = false;
+        const box = $('#kpRack .rack-card:not(.all-ok)');
+        if (box) {
+          box.open = true;
+          box.classList.add('pulse');
+          box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }
+    };
+    rackRedraw = () => currentView === 'kutipan' && drawRack();
     const vals = () => {
       const fd = new FormData(form);
       const o = {};
@@ -2534,6 +2638,7 @@
       const dis = locked();
       $$('input, textarea, button', form).forEach((el) => el.name !== 'date' && (el.disabled = dis));
       $('#kpSave').textContent = kpFilled(d) ? 'Simpan perubahan' : 'Simpan';
+      drawRack();
       drawLive();
       const log = (d.log || []).slice().reverse();
       $('#kpLog').innerHTML = log.length
@@ -2724,6 +2829,11 @@
         else data.days = data.days.filter((d) => d.id !== doc.id).concat([doc]);
         draw();
         savedToast(res, `Kutipan ${fmtDate(kpDate + 'T12:00:00', false)} disimpan`);
+        // Ingatkan semak rak jika masih ada device Siap/Batal belum disemak hari ni
+        if (kpDate === today) {
+          rackFocus = true;
+          drawRack();
+        }
       } catch (ex) {
         err.textContent = 'Gagal simpan: ' + errMsg(ex);
         err.hidden = false;
@@ -4206,7 +4316,7 @@
   /* ---------------- start ---------------- */
   /* ---------- semakan versi: pastikan semua telefon guna versi terbaru ----------
      Bila kemaskini app: naikkan APP_VERSION, version.json dan ?v= dalam index.html/resit.html */
-  const APP_VERSION = '32';
+  const APP_VERSION = '33';
 
   async function latestVersion() {
     try {

@@ -780,3 +780,22 @@ body.kad-page main { padding-top: 20px; }
 .stuck-days { flex: none; font-weight: 800; color: var(--danger); font-size: 14px; }
 .b-stuck { display: inline-block; background: var(--danger); color: #fff; font-size: 11px; font-weight: 700; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
 .job.stuck { border-left-color: var(--danger) !important; background: #fff7f7; }
+
+/* ---------- v33: semak rak & serahan hari ini ---------- */
+.rack-card { border-left: 4px solid #f59e0b; background: #fffbeb; }
+.rack-card.all-ok { border-left-color: #16a34a; background: #f2faf5; }
+.rack-card summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.rack-card summary::-webkit-details-marker { display: none; }
+.rack-card summary h3 { margin: 0; }
+.rack-help { margin: 8px 0 0; }
+.rack-list li { flex-wrap: wrap; }
+.rack-list li .remind-main { flex: 1 1 200px; }
+.rack-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.rack-list li.rack-ok { opacity: .75; }
+.rack-done { color: #15803d; font-weight: 600; }
+.rack-card .btn.block { margin-top: 10px; }
+.kp-pickup h3 { margin: 0 0 4px; }
+.kp-pickup p { margin: 0; }
+#kpRack .card { margin-bottom: 12px; }
+.rack-card.pulse { animation: rack-pulse 1.2s ease 2; }
+@keyframes rack-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); } 50% { box-shadow: 0 0 0 6px rgba(245, 158, 11, .45); } }
