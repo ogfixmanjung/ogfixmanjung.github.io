@@ -13,6 +13,10 @@
   let unsubs = [];
   const changeCbs = [];
   const writeErrCbs = [];
+  const newJobCbs = [];
+  // Job yang sudah diketahui (untuk kesan "job baru" daripada staff lain)
+  const seenIds = new Set();
+  let listenStart = 0;
 
   function loadScript(src) {
     return new Promise((resolve, reject) => {
@@ -85,15 +89,37 @@
     maps.full.clear();
     fullLoaded = false;
     listenersReady = null;
+    seenIds.clear();
+  }
+
+  /* Job baru dari peranti lain: belum pernah dilihat, dicipta selepas app mula dengar. */
+  function noteJob(job, local) {
+    if (seenIds.has(job.id)) return;
+    seenIds.add(job.id);
+    if (local || !listenStart) return;
+    const at = Date.parse(job.createdAt || '') || 0;
+    if (at < listenStart - 120000) return;
+    newJobCbs.forEach((cb) => {
+      try {
+        cb(Object.assign({}, job));
+      } catch (e) {
+        console.error(e);
+      }
+    });
+  }
+
+  function jobQueries() {
+    const cutoff = new Date(Date.now() - RECENT_DAYS * 864e5).toISOString();
+    return {
+      active: fs.collection('jobs').where('active', '==', true),
+      recent: fs.collection('jobs').where('updatedAt', '>=', cutoff),
+    };
   }
 
   function startListeners() {
     if (listenersReady) return listenersReady;
-    const cutoff = new Date(Date.now() - RECENT_DAYS * 864e5).toISOString();
-    const queries = {
-      active: fs.collection('jobs').where('active', '==', true),
-      recent: fs.collection('jobs').where('updatedAt', '>=', cutoff),
-    };
+    const queries = jobQueries();
+    let pending = Object.keys(queries).length;
     listenersReady = Promise.all(
       Object.keys(queries).map(
         (key) =>
@@ -103,15 +129,23 @@
               (snap) => {
                 snap.docChanges().forEach((ch) => {
                   if (ch.type === 'removed') maps[key].delete(ch.doc.id);
-                  else maps[key].set(ch.doc.id, fromDoc(ch.doc));
+                  else {
+                    const job = fromDoc(ch.doc);
+                    maps[key].set(ch.doc.id, job);
+                    if (first) seenIds.add(job.id);
+                    else if (ch.type === 'added') noteJob(job, ch.doc.metadata.hasPendingWrites);
+                  }
                 });
                 if (first) {
                   first = false;
+                  if (--pending === 0) listenStart = Date.now();
                   resolve();
                 } else emit();
               },
               (err) => {
                 console.error('listener', key, err);
+                if (first && --pending === 0) listenStart = Date.now();
+                first = false;
                 resolve();
               }
             );
@@ -231,7 +265,10 @@
       await startListeners();
       if (opts.full && !fullLoaded) {
         const snap = await fs.collection('jobs').get();
-        snap.forEach((doc) => maps.full.set(doc.id, fromDoc(doc)));
+        snap.forEach((doc) => {
+          maps.full.set(doc.id, fromDoc(doc));
+          seenIds.add(doc.id);
+        });
         fullLoaded = true;
       }
       return merged();
@@ -390,6 +427,39 @@
     },
     onWriteError(cb) {
       writeErrCbs.push(cb);
+    },
+    /* Dipanggil bila staff lain menambah job baru */
+    onNewJob(cb) {
+      newJobCbs.push(cb);
+    },
+    /* Sambung semula ke server dan ambil data terkini (butang Refresh / buka semula app).
+       Pulang 'ok' atau 'offline'. */
+    async resync(ms = 10000) {
+      if (!user) return 'offline';
+      await startListeners();
+      try {
+        await fs.disableNetwork();
+      } catch (e) {}
+      await fs.enableNetwork();
+      const queries = jobQueries();
+      const get = (q) => q.get({ source: 'server' });
+      let res;
+      try {
+        res = await Promise.race([
+          Promise.all([get(queries.active), get(queries.recent)]),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms)),
+        ]);
+      } catch (e) {
+        console.warn('resync', e);
+        return 'offline';
+      }
+      const [a, r] = res;
+      maps.active.clear();
+      a.forEach((doc) => maps.active.set(doc.id, fromDoc(doc)));
+      r.forEach((doc) => maps.recent.set(doc.id, fromDoc(doc)));
+      [a, r].forEach((snap) => snap.forEach((doc) => noteJob(fromDoc(doc), false)));
+      emit();
+      return 'ok';
     },
   };
 

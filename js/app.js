@@ -69,6 +69,119 @@
     toast._h = setTimeout(() => t.classList.remove('show'), 2800);
   }
 
+  /* ---------------- refresh & notis job baru ---------------- */
+  // Bunyi "ding-dong" tanpa fail audio. iPhone hanya benarkan bunyi selepas
+  // pengguna sentuh skrin sekali, jadi AudioContext dibuka pada sentuhan pertama.
+  let audioCtx = null;
+  function unlockAudio() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      // nada senyap pendek untuk "membuka" audio di iOS
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      g.gain.value = 0;
+      o.connect(g).connect(audioCtx.destination);
+      o.start();
+      o.stop(audioCtx.currentTime + 0.01);
+    } catch (e) {}
+  }
+  ['pointerdown', 'touchend', 'keydown'].forEach((ev) =>
+    document.addEventListener(ev, unlockAudio, { passive: true })
+  );
+  function playDing() {
+    window.__dings = (window.__dings || 0) + 1;
+    try {
+      if (!audioCtx) unlockAudio();
+      if (!audioCtx) return;
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const t0 = audioCtx.currentTime + 0.02;
+      [
+        [880, 0],
+        [660, 0.22],
+      ].forEach(([f, d]) => {
+        const o = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        o.type = 'sine';
+        o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t0 + d);
+        g.gain.exponentialRampToValueAtTime(0.35, t0 + d + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + 0.6);
+        o.connect(g).connect(audioCtx.destination);
+        o.start(t0 + d);
+        o.stop(t0 + d + 0.65);
+      });
+    } catch (e) {}
+  }
+
+  let newJobs = [];
+  function clearNewJobs() {
+    newJobs = [];
+    const bar = $('#newjob-bar');
+    if (bar) bar.remove();
+  }
+  function showNewJob(job) {
+    if (newJobs.some((j) => j.id === job.id)) return;
+    newJobs.push(job);
+    playDing();
+    let bar = $('#newjob-bar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'newjob-bar';
+      bar.setAttribute('role', 'status');
+      bar.addEventListener('click', (e) => {
+        if (e.target.closest('.nj-x')) return clearNewJobs();
+        clearNewJobs();
+        if (location.hash.replace(/^#\/?/, '') === '') route();
+        else location.hash = '#/';
+      });
+      document.body.appendChild(bar);
+    }
+    const last = newJobs[newJobs.length - 1];
+    const d = last.device || {};
+    const what = [d.brand, d.model].filter(Boolean).join(' ') || 'Device';
+    const who = (last.customer && last.customer.name) || '';
+    const tag = last.warrantyOf ? '🛡 Claim waranti: ' : '';
+    const title = newJobs.length === 1 ? '🔔 Job baru masuk' : `🔔 ${newJobs.length} job baru masuk`;
+    bar.innerHTML = `<div class="nj-body"><b>${esc(title)}</b><span>${esc(tag + what)}${who ? ' · ' + esc(who) : ''}${
+      newJobs.length > 1 ? ' (terkini)' : ''
+    }</span></div><span class="nj-go">Tengok ›</span><button type="button" class="nj-x" aria-label="Tutup">✕</button>`;
+    bar.classList.remove('pop');
+    void bar.offsetWidth;
+    bar.classList.add('pop');
+  }
+
+  // Ambil data terkini dari server. silent = tiada mesej (auto bila buka semula app)
+  let syncing = null;
+  async function syncNow(silent) {
+    if (!syncing)
+      syncing = DB.resync().finally(() => {
+        syncing = null;
+      });
+    const r = await syncing;
+    if (ready && ['list', 'saya'].includes(currentView) && listRefresh) await listRefresh();
+    if (!silent) toast(r === 'ok' ? '✅ Senarai dikemas kini' : '⚠️ Tiada sambungan internet. Cuba lagi.');
+    return r;
+  }
+  const refreshBtn = () => '<button type="button" class="btn small refresh-btn" data-refresh>🔄 Refresh</button>';
+  document.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-refresh]');
+    if (!b || b.disabled) return;
+    b.disabled = true;
+    const label = b.textContent;
+    b.textContent = '⏳ Mengemas kini…';
+    try {
+      await syncNow(false);
+    } finally {
+      if (b.isConnected) {
+        b.disabled = false;
+        b.textContent = label;
+      }
+    }
+  });
+
   function errMsg(err) {
     return DB.friendlyError ? DB.friendlyError(err) : (err && err.message) || String(err);
   }
@@ -843,6 +956,7 @@
     $$('.nav a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === '#/' + (parts[0] || '')));
     window.scrollTo(0, 0);
     currentView = parts[0] || 'list';
+    if (currentView === 'list' && MODE === 'main') clearNewJobs();
     try {
       if (MODE === 'waranti') {
         if (parts[0] === 'w' && parts[1]) return await viewWJob(decodeURIComponent(parts[1]));
@@ -1045,7 +1159,7 @@
       <div class="tiles" id="stats"></div>
       <div id="remind"></div>
       <section class="card list-card">
-        <div class="list-head"><div><h2>Senarai kerja</h2><div class="small muted" id="listCount"></div></div></div>
+        <div class="list-head"><div><h2>Senarai kerja</h2><div class="small muted" id="listCount"></div></div>${refreshBtn()}</div>
         <div class="toolbar">
           <input type="search" id="q" placeholder="Cari telefon, nama, no. resit, kod atau model…" value="${esc(listFilter.q)}">
           <select id="f" aria-label="Status"></select>
@@ -3123,6 +3237,7 @@
           <div class="eyebrow">Technician</div>
           <h1>Kerja saya</h1>
         </div>
+        ${refreshBtn()}
         <label class="mine-pick">Saya ialah
           <select id="myPic"><option value="">— Pilih nama —</option>${pics
             .map((n) => `<option ${n === mine ? 'selected' : ''}>${esc(n)}</option>`)
@@ -3967,7 +4082,7 @@
   /* ---------------- start ---------------- */
   /* ---------- semakan versi: pastikan semua telefon guna versi terbaru ----------
      Bila kemaskini app: naikkan APP_VERSION, version.json dan ?v= dalam index.html/resit.html */
-  const APP_VERSION = '27';
+  const APP_VERSION = '28';
 
   async function latestVersion() {
     try {
@@ -4032,6 +4147,14 @@
     DB.onChange(() => {
       if (ready && ['list', 'saya'].includes(currentView) && listRefresh) listRefresh();
     });
+    if (MODE === 'main') DB.onNewJob((job) => ready && showNewJob(job));
+    // Buka semula app selepas lama di belakang / internet kembali: ambil data terkini
+    let hiddenAt = 0;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') hiddenAt = Date.now();
+      else if (ready && hiddenAt && Date.now() - hiddenAt > 30000) syncNow(true);
+    });
+    window.addEventListener('online', () => ready && syncNow(true));
     // Simpanan yang ditolak server SELEPAS app papar "akan sync": beritahu staff
     DB.onWriteError((err, label) => {
       alert(`⚠️ Perubahan ${label ? 'pada ' + label + ' ' : ''}GAGAL disimpan ke server.\n\n${errMsg(err)}\n\nBuka semula rekod itu dan cuba lagi.`);
