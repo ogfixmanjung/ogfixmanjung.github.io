@@ -222,6 +222,19 @@
     window.open(R.waUrl(phone, text), '_blank', 'noopener');
   }
 
+  /* Butang hubungi pelanggan: chat WhatsApp kosong (tekan 📞 dalam WhatsApp untuk call) + call biasa.
+     Guna <a> terus supaya iPhone tidak menyekat. */
+  function contactBtns(job, small) {
+    const ph = job && job.customer && job.customer.phone;
+    const d = waPhone(ph || '');
+    if (!d || d.length < 9) return '';
+    const sz = small ? ' small' : '';
+    return `<div class="contact-btns">
+      <a class="btn wa${sz}" href="${esc(R.waUrl(ph, ''))}" target="_blank" rel="noopener">💬 WhatsApp</a>
+      <a class="btn call${sz}" href="tel:+${esc(d)}">📞 Call</a>
+    </div>`;
+  }
+
   /* No. mobile Malaysia: 601X + 7/8 digit */
   function phoneLooksOk(p) {
     return /^601\d{8,9}$/.test(waPhone(p));
@@ -2043,6 +2056,16 @@
       }
       <div class="job-layout">
         <div class="side">
+          ${
+            contactBtns(job)
+              ? `<div class="card contact-card">
+            <h3>Hubungi Pelanggan</h3>
+            <p class="small"><strong>${esc(job.customer.name)}</strong> · ${esc(job.customer.phone)}</p>
+            ${contactBtns(job)}
+            <p class="small muted">💬 buka chat WhatsApp (tekan 📞 dalam WhatsApp untuk call). 📞 call telefon biasa.</p>
+          </div>`
+              : ''
+          }
           <div class="card">
             <h3>Hantar Resit ke Pelanggan</h3>
             <div class="btn-col">
@@ -3637,6 +3660,8 @@
         <div class="job-top"><a href="#/job/${encodeURIComponent(j.id)}"><strong>${esc(j.id)}</strong></a>${badge(j.status)}</div>
         <div class="job-dev">${esc([j.device.brand, j.device.model].filter(Boolean).join(' '))}${j.warrantyOf ? ' <span class="kod">🛡 Waranti</span>' : ''}</div>
         <div class="small">${esc(j.problem)}</div>
+        <div class="small mjob-cust">👤 ${esc(j.customer.name)} · ${esc(j.customer.phone)}</div>
+        ${contactBtns(j, true)}
         <div class="small muted">${days} hari dalam kedai${j.eta ? ` · Anggaran siap ${fmtDate(j.eta, false)}` : ''}${late ? ` · <strong class="late-txt">Lewat ${lateDays} hari</strong>` : ''}${
           sd ? ` · <strong class="late-txt">⏰ Status tak bertukar ${sd} hari</strong>` : ''
         }</div>
@@ -4469,7 +4494,7 @@
   /* ---------------- start ---------------- */
   /* ---------- semakan versi: pastikan semua telefon guna versi terbaru ----------
      Bila kemaskini app: naikkan APP_VERSION, version.json dan ?v= dalam index.html/resit.html */
-  const APP_VERSION = '34';
+  const APP_VERSION = '35';
 
   async function latestVersion() {
     try {
