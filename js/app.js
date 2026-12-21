@@ -340,7 +340,10 @@
     review: 'Review Google diminta',
     kad: 'Kad Waranti dihantar',
     rak: 'Semak rak: device ada dalam rak',
+    tolak: 'Claim waranti ditolak',
   };
+  const REJECT_REASONS = ['💧 Kena air', '💥 Jatuh / retak / kemek', '🔓 Seal rosak / dibuka kedai lain', '🧩 Bukan part yang dibaiki', '✏️ Lain-lain'];
+  const MIN_CLAIM_PHOTOS = 2;
 
   function renderLog(job) {
     const log = (job.log || []).slice().reverse();
@@ -1062,6 +1065,7 @@
         if (parts[0] === 'w' && parts[1]) return await viewWJob(decodeURIComponent(parts[1]));
         if (parts[0] === 't' && parts[1]) return await viewWToken(decodeURIComponent(parts[1]));
         if (parts[0] === 'wclaim' && parts[1]) return await viewWClaim(decodeURIComponent(parts[1]));
+        if (parts[0] === 'wtolak' && parts[1]) return await viewWReject(decodeURIComponent(parts[1]));
         if (parts[0] === 'wsiap' && parts[1]) return await viewWDone(decodeURIComponent(parts[1]));
         if (parts[0] === 'job' && parts[1]) return location.replace('index.html#/job/' + parts[1]);
         currentView = 'list';
@@ -3190,7 +3194,8 @@
 
     let actions = '';
     if (w.state === 'aktif') {
-      actions = `<a class="btn claim-go block big" href="#/wclaim/${encodeURIComponent(job.id)}">🛠 BUAT CLAIM</a>`;
+      actions = `<a class="btn claim-go block big" href="#/wclaim/${encodeURIComponent(job.id)}">🛠 BUAT CLAIM</a>
+        <a class="btn reject-go block" href="#/wtolak/${encodeURIComponent(job.id)}">❌ Tolak claim (tak layak)</a>`;
     } else if (w.state === 'belum') {
       actions = `<a class="btn primary block big" href="index.html#/job/${encodeURIComponent(job.id)}">↗ Buka dalam app utama</a>`;
     } else {
@@ -3221,8 +3226,23 @@
           ${
             claims.length
               ? `<div class="w-list">${claims.map(wItem).join('')}</div>`
-              : '<p class="small muted">Tiada claim sebelum ni.</p>'
+              : (job.claimRejects || []).length
+                ? ''
+                : '<p class="small muted">Tiada claim sebelum ni.</p>'
           }
+          ${(job.claimRejects || [])
+            .slice()
+            .reverse()
+            .map(
+              (r, i) => `<div class="w-reject">
+            <div><b>❌ Claim ditolak</b> <span class="small muted">· ${fmtDate(r.at)}${r.by ? ' · ' + esc(r.by) : ''}</span></div>
+            <div class="small"><b>Sebab:</b> ${esc((r.reasons || []).join(', '))}</div>
+            ${r.problem ? `<div class="small"><b>Masalah dibawa:</b> ${esc(r.problem)}</div>` : ''}
+            ${r.note ? `<div class="small"><b>Nota:</b> ${esc(r.note)}</div>` : ''}
+            <div class="photos rj-photos" data-rj="${(job.claimRejects || []).length - 1 - i}"><span class="small muted">Memuatkan gambar…</span></div>
+          </div>`
+            )
+            .join('')}
         </div>
         ${actions}
         ${
@@ -3237,6 +3257,137 @@
         </div>
       </div>`;
     $$('.kad-send').forEach((b) => b.addEventListener('click', () => sendKad(job)));
+    // Gambar bukti tolak claim
+    $$('.rj-photos').forEach(async (box) => {
+      const r = job.claimRejects[Number(box.dataset.rj)];
+      let list = [];
+      try {
+        list = r.photos || (DB.getExtraPhotos ? await DB.getExtraPhotos(r.photoKey, r.photoCount) : []);
+      } catch (e) {}
+      if (!box.isConnected) return;
+      box.innerHTML = list.length
+        ? list.map((p) => `<div class="ph"><img src="${p}" alt="Bukti"></div>`).join('')
+        : '<span class="small muted">Tiada gambar</span>';
+    });
+  }
+
+  /* ---------- Tolak claim: sebab + gambar bukti wajib, direkod pada job asal ---------- */
+  async function viewWReject(id) {
+    const src = await DB.getJob(id);
+    if (!src) throw new Error('Rekod tidak dijumpai: ' + id);
+    const dev = [src.device.brand, src.device.model].filter(Boolean).join(' ');
+    const w = R.warrantyInfo(src);
+    let photos = [];
+    app.innerHTML = `
+      <p class="w-back"><a href="#/w/${encodeURIComponent(src.id)}">‹ Kembali</a></p>
+      <form id="rform" class="card form w-cform w-rform" novalidate>
+        <div class="w-cfor rj-for">
+          <div class="small muted">Tolak claim waranti untuk</div>
+          <div class="w-dev">${esc(dev)} · ${esc(src.id)}</div>
+          <div class="small">${esc(src.customer.name)} · ${esc(src.customer.phone)}${w.end ? ` · waranti hingga ${fmtDate(w.end.toISOString(), false)}` : ''}</div>
+        </div>
+        <label>Masalah yang customer bawa *<textarea name="problem" rows="2" required placeholder="cth: LCD tak menyala"></textarea></label>
+        <div class="sig-label">Sebab ditolak * <span class="small muted">(boleh pilih lebih dari satu)</span></div>
+        <div class="qp rj-reasons">${REJECT_REASONS.map((r) => `<button type="button" class="chip" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div>
+        <label>📷 Gambar bukti * <span class="small muted">(minimum 1: kesan air, retak, seal dan lain-lain)</span><input type="file" id="photoInput" accept="image/*" capture="environment" multiple></label>
+        <div class="photos" id="photoPreview"></div>
+        <label>Nota <span class="small muted">(wajib jika Lain-lain)</span><textarea name="note" rows="2" placeholder="cth: Ada kesan air dalam slot SIM"></textarea></label>
+        <label>Staff<input name="staff" value="${esc(localStorageGet('lastStaff') || me())}"></label>
+        <div class="form-error" id="formError" hidden></div>
+        <button class="btn danger-solid block big" type="submit">❌ Simpan & tolak claim</button>
+        <p class="small muted center">Rekod ini disimpan dalam sejarah claim resit ${esc(src.id)}. Customer masih boleh repair sebagai kerja baru (berbayar).</p>
+      </form>`;
+    const picked = new Set();
+    $('#rform .rj-reasons').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-r]');
+      if (!b) return;
+      if (picked.has(b.dataset.r)) picked.delete(b.dataset.r);
+      else picked.add(b.dataset.r);
+      b.classList.toggle('on', picked.has(b.dataset.r));
+    });
+    const drawPhotos = () =>
+      ($('#photoPreview').innerHTML = photos.map((p, i) => `<div class="ph"><img src="${p}" alt=""><button type="button" data-i="${i}" title="Buang">✕</button></div>`).join(''));
+    $('#photoPreview').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-i]');
+      if (!b) return;
+      e.stopPropagation();
+      photos.splice(Number(b.dataset.i), 1);
+      drawPhotos();
+    });
+    $('#photoInput').addEventListener('change', async (e) => {
+      for (const f of Array.from(e.target.files || [])) {
+        try {
+          photos.push(await resizeImage(f));
+        } catch (err) {
+          toast('Gagal baca gambar');
+        }
+      }
+      e.target.value = '';
+      drawPhotos();
+    });
+    $('#rform').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const fd = new FormData(f);
+      const reasons = REJECT_REASONS.filter((r) => picked.has(r));
+      const note = fd.get('note').trim();
+      const errors = [];
+      if (!fd.get('problem').trim()) errors.push('Masalah yang customer bawa');
+      if (!reasons.length) errors.push('Sebab ditolak');
+      if (reasons.includes('✏️ Lain-lain') && !note) errors.push('Nota (untuk Lain-lain)');
+      if (photos.length < 1) errors.push('Gambar bukti (minimum 1)');
+      const errBox = $('#formError');
+      if (errors.length) {
+        errBox.hidden = false;
+        errBox.innerHTML = '<strong>Sila lengkapkan:</strong> ' + errors.map(esc).join(', ');
+        errBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+      errBox.hidden = true;
+      const btn = f.querySelector('[type=submit]');
+      btn.disabled = true;
+      btn.textContent = 'Menyimpan…';
+      const staff = fd.get('staff').trim();
+      localStorageSet('lastStaff', staff);
+      try {
+        const cur = await freshJob(src);
+        const n = (cur.claimRejects || []).length;
+        const rec = {
+          at: new Date().toISOString(),
+          by: staff || me() || '',
+          reasons: reasons.map((r) => r.replace(/^\S+\s/, '')),
+          problem: fd.get('problem').trim(),
+          note,
+          photoCount: photos.length,
+        };
+        if (CLOUD) {
+          rec.photoKey = `${cur.id}__tolak${n + 1}`;
+          await DB.putExtraPhotos(rec.photoKey, photos);
+        } else rec.photos = photos.slice();
+        cur.claimRejects = (cur.claimRejects || []).concat([rec]);
+        cur.updatedAt = rec.at;
+        addLog(cur, 'tolak', [{ f: 'Claim ditolak', from: '', to: rec.reasons.join(', ') + (note ? ' (' + note + ')' : '') }]);
+        const res = await saveJob(cur);
+        const name = (cur.customer && cur.customer.name) || '';
+        const msg =
+          `${greet(name)}\n\nKami telah memeriksa ${dev} anda (resit *${cur.id}*).\n\n` +
+          `Harap maaf, claim waranti *tidak dapat diterima* kerana:\n${rec.reasons.map((r) => '• ' + r).join('\n')}` +
+          (note ? `\n\nNota: ${note}` : '') +
+          `\n\nKami masih boleh membaiki device ini sebagai kerja baru (berbayar). Sila hubungi kami jika mahu sebut harga.\n\n${signoff()}`;
+        waPrompt({
+          title: res === 'pending' ? '❌ Claim ditolak (akan sync bila ada internet)' : '❌ Claim ditolak & direkod',
+          info: 'Hantar sebab kepada customer supaya ada rekod bertulis.',
+          phone: cur.customer.phone,
+          msg,
+          btn: 'Hantar sebab ke WhatsApp',
+          onClose: () => (location.hash = '#/w/' + encodeURIComponent(cur.id)),
+        });
+      } catch (err) {
+        alert('Gagal simpan: ' + errMsg(err));
+        btn.disabled = false;
+        btn.textContent = '❌ Simpan & tolak claim';
+      }
+    });
   }
 
   async function viewWClaim(id) {
@@ -3278,7 +3429,8 @@
             <div class="pattern-info"><span id="patternText" class="small"></span><button type="button" class="btn small" id="patternClear">Lukis semula</button></div>
           </div>
         </div>
-        <label>Gambar device (pilihan)<input type="file" id="photoInput" accept="image/*" capture="environment" multiple></label>
+        <label>📷 Gambar device * <span class="small muted">(minimum ${MIN_CLAIM_PHOTOS})</span><input type="file" id="photoInput" accept="image/*" capture="environment" multiple></label>
+        <div class="w-photo-hint">⚠️ Ambil gambar: <b>depan</b> (skrin menyala jika boleh), <b>belakang</b>, dan <b>bahagian yang rosak</b>.</div>
         <div class="photos" id="photoPreview"></div>
         <details class="w-extra"><summary>Aksesori & keadaan fizikal (pilihan)</summary>
           <div class="checks">${checks('acc', ACCESSORIES)}</div>
@@ -3352,6 +3504,7 @@
       if (pcType === 'pin' && !fd.get('passcode').trim()) errors.push('PIN / kata laluan');
       if (!fd.get('agree')) errors.push('Persetujuan terma & syarat');
       if (pad.isEmpty()) errors.push('Tandatangan pelanggan');
+      if (photos.length < MIN_CLAIM_PHOTOS) errors.push(`Gambar device (minimum ${MIN_CLAIM_PHOTOS}, sekarang ${photos.length})`);
       const errBox = $('#formError');
       if (errors.length) {
         errBox.hidden = false;
@@ -4316,7 +4469,7 @@
   /* ---------------- start ---------------- */
   /* ---------- semakan versi: pastikan semua telefon guna versi terbaru ----------
      Bila kemaskini app: naikkan APP_VERSION, version.json dan ?v= dalam index.html/resit.html */
-  const APP_VERSION = '33';
+  const APP_VERSION = '34';
 
   async function latestVersion() {
     try {

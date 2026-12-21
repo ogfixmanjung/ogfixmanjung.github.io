@@ -322,10 +322,28 @@
       const batch = fs.batch();
       for (let i = 0; i < Number((job && job.photoCount) || 0); i++)
         batch.delete(fs.collection('photos').doc(`${id}__${i}`));
+      ((job && job.claimRejects) || []).forEach((r) => {
+        for (let i = 0; i < Number(r.photoCount || 0); i++) if (r.photoKey) batch.delete(fs.collection('photos').doc(`${r.photoKey}__${i}`));
+      });
       batch.delete(fs.collection('jobs').doc(id));
       if (job && job.receiptToken) batch.delete(fs.collection('receipts').doc(job.receiptToken));
       await batch.commit();
       maps.full.delete(id);
+    },
+
+    /* Gambar tambahan (cth bukti tolak claim): photos/{key}__{i} */
+    putExtraPhotos(key, photos) {
+      const batch = fs.batch();
+      photos.forEach((p, i) => batch.set(fs.collection('photos').doc(`${key}__${i}`), { jobId: key, i, data: p }));
+      return settle(batch.commit(), 8000, 'Gambar ' + key);
+    },
+    async getExtraPhotos(key, n) {
+      const out = [];
+      for (let i = 0; i < Number(n || 0); i++) {
+        const doc = await fs.collection('photos').doc(`${key}__${i}`).get();
+        if (doc.exists) out.push(doc.data().data);
+      }
+      return out;
     },
 
     async getPhotos(job) {

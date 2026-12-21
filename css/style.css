@@ -799,3 +799,13 @@ body.kad-page main { padding-top: 20px; }
 #kpRack .card { margin-bottom: 12px; }
 .rack-card.pulse { animation: rack-pulse 1.2s ease 2; }
 @keyframes rack-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); } 50% { box-shadow: 0 0 0 6px rgba(245, 158, 11, .45); } }
+
+/* ---------- v34: tolak claim & gambar wajib (app Waranti) ---------- */
+.btn.reject-go { margin-top: 8px; background: #fff; color: #b91c1c; border: 1px solid #fca5a5; font-weight: 700; }
+.btn.danger-solid { background: #dc2626; border-color: #dc2626; color: #fff; }
+.rj-for { background: #fef2f2; border-color: #fecaca; }
+.rj-reasons { margin-bottom: 12px; }
+.rj-reasons .chip.on { background: #dc2626; border-color: #dc2626; }
+.w-photo-hint { background: #fff7ed; border: 1px solid #fed7aa; color: #7c2d12; border-radius: 10px; padding: 8px 11px; font-size: 13px; margin: -4px 0 8px; }
+.w-reject { border: 1px solid #fecaca; background: #fef2f2; border-radius: 12px; padding: 10px 12px; margin-top: 10px; }
+.w-reject .photos { margin-top: 8px; }
