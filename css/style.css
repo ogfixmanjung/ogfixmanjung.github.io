@@ -751,3 +751,7 @@ body.kad-page main { padding-top: 20px; }
 .w-active summary::after { content: '▾'; float: right; color: var(--muted); }
 .w-active[open] summary::after { content: '▴'; }
 .w-active[open] summary { margin-bottom: 10px; }
+
+/* ---------- v31: Refresh di atas & app Waranti ---------- */
+.w-refresh { margin: 10px 0 4px; }
+.w-refresh .refresh-btn { width: 100%; }

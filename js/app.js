@@ -165,7 +165,7 @@
     if (!silent) toast(r === 'ok' ? '✅ Senarai dikemas kini' : '⚠️ Tiada sambungan internet. Cuba lagi.');
     return r;
   }
-  const refreshBtn = () => '<button type="button" class="btn small refresh-btn" data-refresh>🔄 Refresh</button>';
+  const refreshBtn = (cls = 'small') => `<button type="button" class="btn ${cls} refresh-btn" data-refresh>🔄 Refresh</button>`;
   document.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-refresh]');
     if (!b || b.disabled) return;
@@ -1159,12 +1159,13 @@
           <a class="btn primary" href="#/baru">＋ Terima device</a>
           <a class="btn claim-btn" href="waranti.html">🛡 App Waranti</a>
           <a class="btn owner-only" href="#/laporan">Laporan</a>
+          ${refreshBtn('')}
         </div>
       </section>
       <div class="tiles" id="stats"></div>
       <div id="remind"></div>
       <section class="card list-card">
-        <div class="list-head"><div><h2>Senarai kerja</h2><div class="small muted" id="listCount"></div></div>${refreshBtn()}</div>
+        <div class="list-head"><div><h2>Senarai kerja</h2><div class="small muted" id="listCount"></div></div></div>
         <div class="toolbar">
           <input type="search" id="q" placeholder="Cari telefon, nama, no. resit, kod atau model…" value="${esc(listFilter.q)}">
           <select id="f" aria-label="Status"></select>
@@ -2785,6 +2786,7 @@
     app.innerHTML = `
       <section class="w-home">
         <button type="button" class="w-scan" id="btnScan"><span class="w-scan-ic">📷</span>SCAN QR WARANTI</button>
+        <div class="w-refresh">${refreshBtn('block')}</div>
         <label class="w-search">Atau cari manual
           <input type="search" id="wq" placeholder="No. telefon, nama atau no. resit…" value="${esc(wQ)}" autocomplete="off">
         </label>
@@ -4004,7 +4006,7 @@
   /* ---------------- start ---------------- */
   /* ---------- semakan versi: pastikan semua telefon guna versi terbaru ----------
      Bila kemaskini app: naikkan APP_VERSION, version.json dan ?v= dalam index.html/resit.html */
-  const APP_VERSION = '30';
+  const APP_VERSION = '31';
 
   async function latestVersion() {
     try {
