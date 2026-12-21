@@ -37,6 +37,8 @@
     greeting: 'Assalamualaikum / Salam Sejahtera',
     siapMsg:
       '{salam} {nama},\n\n{device} anda sudah SIAP dibaiki dan boleh diambil di kedai 😊\n\nNo. Resit: *{resit}*\nKod Ambil: *{kod}*\nBaki bayaran: {harga}\n\nResit digital: {link}\n\nTerima kasih,\n*{kedai}*',
+    kadMsg:
+      '{salam} {nama},\n\nTerima kasih kerana memilih {kedai}! 🙏 {device} anda telah diambil.\n\n🛡 *INI RESIT WARANTI ANDA*\nNo. Resit: *{resit}*\nKerja dibuat: {kerja}\nTempoh waranti: *{tempoh}*\nSah sehingga: *{tamat}*\n\n👉 Tekan link ni untuk buka Kad Waranti (ada QR):\n{link}\n\n📌 *Penting:*\n• Sila *simpan mesej ini, jangan padam*. Ini bukti waranti anda.\n• Kalau ada masalah dalam tempoh waranti, datang ke kedai dan tunjuk QR dalam link di atas untuk claim.\n• Waranti untuk kerja yang dibuat sahaja.\n\nTerima kasih,\n*{kedai}*',
     commissionTarget: 50000,
     commissionRate: 10,
     showTargetToTech: true,
@@ -256,7 +258,7 @@
   /* Selepas simpan: papar butang besar untuk buka WhatsApp (satu tekan lagi).
      Simpan dahulu, baru buka WhatsApp, supaya status tidak hilang bila app
      ditutup / bertukar ke WhatsApp semasa masih menyimpan. */
-  function waPrompt({ title, info, phone, msg, btn, onClose }) {
+  function waPrompt({ title, info, phone, msg, btn, onClose, onWa }) {
     const ov = document.createElement('div');
     ov.className = 'modal wa-prompt';
     ov.innerHTML = `<div class="modal-box" role="dialog" aria-modal="true">
@@ -275,7 +277,10 @@
       if (onClose) onClose();
     };
     ov.addEventListener('click', (e) => {
-      if (e.target.closest('[data-wa]')) waOpen(phone, msg);
+      if (e.target.closest('[data-wa]')) {
+        waOpen(phone, msg);
+        if (onWa) onWa();
+      }
       else if (e.target.closest('[data-copy]')) copyText(msg, 'Mesej disalin – tampal dalam WhatsApp');
       else if (e.target.closest('[data-close]') || e.target === ov) close();
     });
@@ -543,6 +548,18 @@
   /* ---------- tukar status pantas & mesej WhatsApp ---------- */
   /* Mesej 'Siap' ikut templat di Tetapan. Baris yang nilainya kosong
      (cth tiada baki bayaran / tiada kod) dibuang secara automatik. */
+  /* Isi {kunci} dalam templat. Baris yang semua kuncinya kosong dibuang. */
+  function fillTpl(tpl, vals) {
+    const kept = String(tpl).split('\n').filter((line) => {
+      const keys = (line.match(/\{(\w+)\}/g) || []).map((k) => k.slice(1, -1)).filter((k) => k in vals);
+      return !keys.length || keys.some((k) => vals[k] !== '');
+    });
+    return kept
+      .join('\n')
+      .replace(/\{(\w+)\}/g, (m, k) => (k in vals ? vals[k] : m))
+      .replace(/\n{3,}/g, '\n\n');
+  }
+
   function siapMsg(job, note) {
     const dev = [job.device.brand, job.device.model].filter(Boolean).join(' ');
     const est = job.estimate === '' || job.estimate == null ? null : Number(job.estimate);
@@ -559,12 +576,7 @@
       nota: note || '',
     };
     const tpl = String(settings.siapMsg || DEFAULT_SETTINGS.siapMsg);
-    let lines = tpl.split('\n').filter((line) => {
-      const keys = (line.match(/\{(\w+)\}/g) || []).map((k) => k.slice(1, -1)).filter((k) => k in vals);
-      return !keys.length || keys.some((k) => vals[k] !== '');
-    });
-    let msg = lines.join('\n').replace(/\{(\w+)\}/g, (m, k) => (k in vals ? vals[k] : m));
-    msg = msg.replace(/\n{3,}/g, '\n\n');
+    let msg = fillTpl(tpl, vals);
     if (note && !tpl.includes('{nota}')) {
       // Nota staff diletak selepas ayat utama (perenggan kedua, selepas sapaan)
       const first = msg.indexOf('\n\n');
@@ -603,16 +615,25 @@
   }
 
   /* ---------- Kad Waranti Digital ---------- */
+  /* Mesej Kad Waranti ikut templat di Tetapan (settings.kadMsg) */
   function kadMsg(job) {
-    const dev = [job.device.brand, job.device.model].filter(Boolean).join(' ');
     const w = R.warrantyInfo(job);
-    const until = w.end ? fmtDate(w.end.toISOString(), false) : '';
-    return (
-      `${greet(job.customer.name)}\n\nTerima kasih kerana memilih ${settings.name}! 🙏 ${dev} anda (No. Resit *${job.id}*) telah diambil.\n\n` +
-      (w.state === 'aktif' ? `🛡 *Kad Waranti Digital* anda (${w.label}, sehingga *${until}*):\n` : `🛡 *Kad Waranti Digital* anda:\n`) +
-      `${R.kadLink(job, settings)}\n\n` +
-      `Sila simpan mesej ini. Jika ada masalah dalam tempoh waranti, tunjuk QR dalam link di atas di kedai kami untuk claim.\n\n${signoff()}`
-    );
+    const pk = job.pickup || {};
+    const vals = {
+      salam: (settings.greeting || DEFAULT_SETTINGS.greeting).trim(),
+      nama: job.customer.name,
+      device: [job.device.brand, job.device.model].filter(Boolean).join(' '),
+      resit: job.id,
+      kerja: String(pk.note || job.problem || '').replace(/^Claim waranti \([^)]*\):\s*/, '').trim(),
+      tempoh: w.state === 'aktif' || w.state === 'tamat' ? w.label || '' : '',
+      tamat: w.end ? fmtDate(w.end.toISOString(), false) : '',
+      link: R.kadLink(job, settings),
+      kedai: settings.name,
+    };
+    const tpl = String(settings.kadMsg || DEFAULT_SETTINGS.kadMsg);
+    const msg = fillTpl(tpl, vals);
+    // Link kad wajib sampai kepada customer walaupun terpadam dari templat
+    return tpl.includes('{link}') ? msg : msg + `\n\n🛡 Kad Waranti (QR): ${vals.link}`;
   }
 
   function kadReady(job) {
@@ -622,6 +643,11 @@
   /* Hantar Kad Waranti: WhatsApp dibuka DAHULU (dalam klik), kemudian direkod dalam log. */
   function sendKad(job) {
     waOpen(job.customer.phone, kadMsg(job));
+    recordKad(job);
+  }
+
+  /* Rekod Kad Waranti dihantar (log + kadSent) selepas WhatsApp dibuka */
+  function recordKad(job) {
     (async () => {
       const f = await freshJob(job);
       const at = new Date().toISOString();
@@ -1700,6 +1726,7 @@
       const curBrand = () => (brandSel.value === '__other' ? brandOther.value : brandSel.value) || '';
       const drawHint = async () => {
         const seq = ++hintSeq;
+        if (!$('#form [name=model]') || !$('#qpHint')) return; // borang sudah ditutup
         const sel = $$('#qp .chip.on').map((b) => b.dataset.qp);
         const model = normDev($('#form [name=model]').value);
         if (!sel.length || !model) return ($('#qpHint').innerHTML = '');
@@ -2229,6 +2256,26 @@
       sendWa(receiptMsg(job));
     });
     $$('.kad-send').forEach((b) => b.addEventListener('click', () => sendKad(job)));
+    // Selepas Sahkan Serahan: terus tawar hantar Kad Waranti (QR) ke WhatsApp customer
+    if (params && params.get('serah') && kadReady(job) && !(job.kadSent || []).length) {
+      const w = R.warrantyInfo(job);
+      waPrompt({
+        title: '✔ Serahan direkodkan',
+        info: `Hantar <b>Kad Waranti</b> (QR untuk claim) kepada ${esc(job.customer.name)} sekarang. Waranti ${esc(w.label)}${
+          w.end ? ' sehingga ' + esc(fmtDate(w.end.toISOString(), false)) : ''
+        }.`,
+        phone: job.customer.phone,
+        msg: kadMsg(job),
+        btn: 'Hantar Kad Waranti ke WhatsApp',
+        onWa: () => {
+          recordKad(job);
+          // tutup tetingkap selepas WhatsApp dibuka
+          setTimeout(() => $$('.wa-prompt [data-close]').forEach((b) => b.click()), 300);
+        },
+        // buang ?serah supaya tetingkap tidak keluar lagi bila halaman dimuat semula
+        onClose: () => history.replaceState(null, '', '#/job/' + encodeURIComponent(job.id)),
+      });
+    }
     $$('.kad-copy').forEach((b) => b.addEventListener('click', () => copyText(R.kadLink(job, settings), 'Link Kad Waranti disalin')));
     $('#btnCopy').addEventListener('click', async () => {
       try {
@@ -4212,6 +4259,11 @@
           </label>
           <p class="small muted" style="margin-top:-6px">Boleh guna: <code>{salam}</code> <code>{nama}</code> <code>{device}</code> <code>{resit}</code> <code>{kod}</code> <code>{harga}</code> <code>{link}</code> <code>{kedai}</code> <code>{nota}</code>. Baris yang kosong (cth tiada baki bayaran) dibuang secara automatik.
             <button type="button" class="linkbtn" id="siapReset">Guna semula ayat asal</button></p>
+          <label>🛡 Templat mesej Kad Waranti (resit waranti, dihantar selepas serahan)
+            <textarea name="kadMsg" rows="14">${esc(settings.kadMsg)}</textarea>
+          </label>
+          <p class="small muted" style="margin-top:-6px">Boleh guna: <code>{salam}</code> <code>{nama}</code> <code>{device}</code> <code>{resit}</code> <code>{kerja}</code> <code>{tempoh}</code> <code>{tamat}</code> <code>{link}</code> <code>{kedai}</code>. <code>{link}</code> wajib ada (link Kad Waranti + QR). Baris yang kosong dibuang secara automatik.
+            <button type="button" class="linkbtn" id="kadReset">Guna semula ayat asal</button></p>
           <div class="grid2">
             <label>⭐ Link Google Review<input name="reviewLink" type="url" value="${esc(settings.reviewLink)}" placeholder="https://g.page/r/…/review"></label>
             <label>Mesej minta review ({kedai}, {nama}, {link})<textarea name="reviewMsg" rows="4">${esc(settings.reviewMsg)}</textarea></label>
@@ -4282,6 +4334,12 @@
       });
     }
 
+    if ($('#kadReset'))
+      $('#kadReset').addEventListener('click', () => {
+        $('#setForm [name=kadMsg]').value = DEFAULT_SETTINGS.kadMsg;
+        toast('Ayat asal dimasukkan – tekan Simpan Tetapan');
+      });
+
     if ($('#siapReset'))
       $('#siapReset').addEventListener('click', () => {
         $('#setForm [name=siapMsg]').value = DEFAULT_SETTINGS.siapMsg;
@@ -4310,6 +4368,7 @@
         reviewLink: fd.get('reviewLink').trim(),
         greeting: fd.get('greeting').trim() || DEFAULT_SETTINGS.greeting,
         siapMsg: fd.get('siapMsg').trim() || DEFAULT_SETTINGS.siapMsg,
+        kadMsg: fd.get('kadMsg').trim() || DEFAULT_SETTINGS.kadMsg,
         reviewMsg: fd.get('reviewMsg').trim() || DEFAULT_SETTINGS.reviewMsg,
         commissionTarget: num(fd.get('commissionTarget')) === '' ? 0 : num(fd.get('commissionTarget')),
         commissionRate: num(fd.get('commissionRate')) === '' ? 0 : num(fd.get('commissionRate')),
@@ -4494,7 +4553,7 @@
   /* ---------------- start ---------------- */
   /* ---------- semakan versi: pastikan semua telefon guna versi terbaru ----------
      Bila kemaskini app: naikkan APP_VERSION, version.json dan ?v= dalam index.html/resit.html */
-  const APP_VERSION = '35';
+  const APP_VERSION = '36';
 
   async function latestVersion() {
     try {
