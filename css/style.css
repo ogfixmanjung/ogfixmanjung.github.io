@@ -755,3 +755,28 @@ body.kad-page main { padding-top: 20px; }
 /* ---------- v31: Refresh di atas & app Waranti ---------- */
 .w-refresh { margin: 10px 0 4px; }
 .w-refresh .refresh-btn { width: 100%; }
+
+/* ---------- v32: masalah pantas, ujian device, job lambat ---------- */
+.qp-label { font-weight: 600; font-size: 14px; margin: 2px 0 6px; }
+.qp { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 8px; }
+.qp .chip { border: 1px solid var(--line); background: #fff; color: var(--text); border-radius: 999px; padding: 7px 13px; font: inherit; font-size: 13.5px; cursor: pointer; }
+.qp .chip.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+.qp-hint { background: #eef5f0; border: 1px solid #cfe3d6; border-radius: 10px; padding: 9px 12px; margin: 0 0 10px; }
+.qp-hint ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.qp-hint li { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; border-top: 1px dashed #cfe3d6; font-size: 14px; }
+.qp-hint li:first-child { border-top: 0; }
+.tchips { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 7px; margin-bottom: 10px; }
+.tchip { display: flex; align-items: center; gap: 8px; text-align: left; border: 1px solid #cfe3d6; background: #f2faf5; color: var(--text); border-radius: 10px; padding: 9px 10px; font: inherit; font-size: 13.5px; cursor: pointer; }
+.tchip .ti { flex: none; width: 20px; text-align: center; }
+.tchip.bad { background: #fee2e2; border-color: #fca5a5; color: #7f1d1d; font-weight: 600; }
+.tchips.dead .tchip { background: #f1f1ee; border-color: var(--line); color: var(--muted); cursor: default; }
+#tDead.on { background: #18201b; color: #fff; border-color: #18201b; }
+.r-test-bad { color: #b91c1c; margin: 4px 0; }
+.r-test-ok, .r-test-dead { margin: 4px 0; }
+.stuck-card { border-left: 4px solid var(--danger); background: #fff7f7; }
+.stuck-card summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; color: #7f1d1d; }
+.stuck-card summary::-webkit-details-marker { display: none; }
+.stuck-card summary h3 { margin: 0; }
+.stuck-days { flex: none; font-weight: 800; color: var(--danger); font-size: 14px; }
+.b-stuck { display: inline-block; background: var(--danger); color: #fff; font-size: 11px; font-weight: 700; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.job.stuck { border-left-color: var(--danger) !important; background: #fff7f7; }

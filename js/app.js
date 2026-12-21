@@ -43,8 +43,26 @@
     reviewMsg:
       'Terima kasih kerana memilih {kedai}! 🙏\n\nKalau berpuas hati dengan servis kami, sudi tak luangkan 1 minit untuk beri review di Google? Ia sangat membantu kedai kecil macam kami:\n{link}',
     abandonDays: 30,
+    lateDays: 2,
+    quickProblems:
+      'Tukar LCD\nTukar bateri\nCharging port\nKamera\nSpeaker\nMic\nButang power / volume\nBack cover\nKena air\nMati / tak boleh on\nSoftware / hang\nLupa password',
+    testItems:
+      'Skrin / display\nTouch\nKamera depan\nKamera belakang\nSpeaker\nMic\nWiFi / Bluetooth\nFace ID / Fingerprint\nCharging\nButang\nSignal / SIM',
     terms: DEFAULT_TERMS,
   };
+  const lines = (txt) =>
+    String(txt || '')
+      .split('\n')
+      .map((x) => x.trim())
+      .filter(Boolean);
+  const quickList = () => lines(settings.quickProblems != null ? settings.quickProblems : DEFAULT_SETTINGS.quickProblems);
+  const testList = () => lines(settings.testItems != null ? settings.testItems : DEFAULT_SETTINGS.testItems);
+  /* Ringkasan ujian device semasa diterima (job.test = { items, bad, dead }) */
+  function testText(t) {
+    if (!t) return '';
+    if (t.dead) return 'Device mati / tak boleh diuji';
+    return t.bad && t.bad.length ? 'Rosak: ' + t.bad.join(', ') : 'Semua OK';
+  }
 
   let settings = Object.assign({}, DEFAULT_SETTINGS);
   let ready = false;
@@ -279,6 +297,7 @@
     ['Aksesori lain', (j) => j.accessoriesOther],
     ['Keadaan', (j) => (j.condition || []).join(', ')],
     ['Catatan keadaan', (j) => j.conditionNote],
+    ['Ujian device', (j) => testText(j.test)],
     ['Masalah', (j) => j.problem],
     ['Anggaran harga', (j) => j.estimate, 'money'],
     ['Deposit', (j) => j.deposit, 'money'],
@@ -698,6 +717,18 @@
 
   function daysSince(iso) {
     return Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / DAY));
+  }
+
+  /* Job lambat: status tidak bertukar >= settings.lateDays hari (siap/batal guna "Belum diambil") */
+  const STUCK_STATUS = ['diterima', 'diperiksa', 'menunggu_part', 'dibaiki'];
+  function lastMove(job) {
+    const h = job.history || [];
+    return (h.length && h[h.length - 1].at) || job.createdAt;
+  }
+  function stuckDays(job) {
+    if (!STUCK_STATUS.includes(job.status)) return 0;
+    const d = daysSince(lastMove(job));
+    return d >= Number(settings.lateDays || 2) ? d : 0;
   }
 
   function needsReminder(job) {
@@ -1163,6 +1194,7 @@
         </div>
       </section>
       <div class="tiles" id="stats"></div>
+      <div id="stuck"></div>
       <div id="remind"></div>
       <section class="card list-card">
         <div class="list-head"><div><h2>Senarai kerja</h2><div class="small muted" id="listCount"></div></div></div>
@@ -1239,6 +1271,23 @@
           .toLowerCase();
         return hay.includes(q) || (qDigits.length >= 3 && hay.replace(/\D/g, '').includes(qDigits));
       });
+      // Kad "Job lambat"
+      const stuck = jobs
+        .map((j) => ({ j, d: stuckDays(j) }))
+        .filter((x) => x.d)
+        .sort((a, b) => b.d - a.d);
+      $('#stuck').innerHTML = stuck.length
+        ? `<details class="card stuck-card" ${listFilter.stuckOpen === false ? '' : 'open'}>
+            <summary><h3>⏰ Job Lambat (${stuck.length})</h3><span class="small">status tak bertukar ≥ ${esc(settings.lateDays || 2)} hari</span></summary>
+            <ul class="remind-list">${stuck
+              .map(
+                ({ j, d }) => `<li><a href="#/job/${encodeURIComponent(j.id)}" class="remind-main">
+                  <strong>${esc(j.id)}</strong> · ${esc([j.device.brand, j.device.model].filter(Boolean).join(' '))}
+                  <div class="small">${esc(j.customer.name)} · ${badge(j.status)}${j.pic ? ' · 👤 ' + esc(j.pic) : ' · <em>tiada PIC</em>'}</div>
+                </a><span class="stuck-days">⏰ ${d} hari</span></li>`
+              )
+              .join('')}</ul></details>`
+        : '';
       // Kad "Belum diambil"
       const late = jobs
         .filter(needsReminder)
@@ -1291,7 +1340,7 @@
           }</div><div>PIC</div></div>` +
           out
             .map(
-              (j) => `<a class="job jrow" href="#/job/${encodeURIComponent(j.id)}">
+              (j) => `<a class="job jrow ${stuckDays(j) ? 'stuck' : ''}" href="#/job/${encodeURIComponent(j.id)}">
               <div class="c-q">${queue[j.id] ? '#' + queue[j.id] : ''}</div>
               <div class="c-id job-top"><strong>${esc(j.id)}</strong>${
                 j.pickupCode && j.status !== 'diambil'
@@ -1306,7 +1355,7 @@
                   : ''
               }${warrantyBadge(j)}<div class="small muted clamp1">${esc(j.problem)}</div></div>
               <div class="c-cust">${esc(j.customer.name)}<div class="small muted">${esc(j.customer.phone)}</div></div>
-              <div class="c-st">${badge(j.status)}</div>
+              <div class="c-st">${badge(j.status)}${stuckDays(j) ? ` <span class="b-stuck">⏰ ${stuckDays(j)} hari</span>` : ''}</div>
               <div class="c-days small">${daysTxt(j)}</div>
               <div class="c-pic small">${j.pic ? `<span class="pic">👤 ${esc(j.pic)}</span>` : '<span class="muted">–</span>'}</div>
             </a>`
@@ -1340,6 +1389,7 @@
       refresh();
     });
     $('#remind').addEventListener('toggle', (e) => (listFilter.remindOpen = e.target.open), true);
+    $('#stuck').addEventListener('toggle', (e) => (listFilter.stuckOpen = e.target.open), true);
     $('#remind').addEventListener('click', async (e) => {
       const b = e.target.closest('button[data-remind]');
       if (!b) return;
@@ -1361,6 +1411,15 @@
     const job = editId ? await DB.getJob(editId) : null;
     if (editId && !job) throw new Error('Rekod tidak dijumpai: ' + editId);
     const j = job || { customer: {}, device: {}, accessories: [], condition: [] };
+    // Ujian device: borang baru, atau edit job yang sudah ada rekod ujian
+    const showTest = !job || !!job.test;
+    const tState = showTest
+      ? {
+          items: (job && job.test && job.test.items) || testList(),
+          bad: new Set((job && job.test && job.test.bad) || []),
+          dead: !!(job && job.test && job.test.dead),
+        }
+      : null;
     let photos = job ? (await DB.getPhotos(job)).slice() : [];
     const origPhotoCount = photos.length;
     let photosChanged = false;
@@ -1432,7 +1491,22 @@
           <div class="photos" id="photoPreview"></div>
         </fieldset>
 
+        ${
+          showTest
+            ? `<fieldset id="testBox"><legend>Ujian Device Semasa Diterima</legend>
+          <p class="small muted">Semua dianggap <b>OK</b>. Tekan bahagian yang <b>ROSAK / tak berfungsi</b> sahaja.</p>
+          <div class="tchips" id="tchips"></div>
+          <button type="button" class="btn small" id="tDead"></button>
+        </fieldset>`
+            : ''
+        }
+
         <fieldset><legend>Masalah & Kos</legend>
+          <div class="qp-label">Masalah pantas <span class="small muted">(tekan, boleh lebih dari satu)</span></div>
+          <div class="qp" id="qp">${quickList()
+            .map((q) => `<button type="button" class="chip" data-qp="${esc(q)}">${esc(q)}</button>`)
+            .join('')}</div>
+          <div id="qpHint"></div>
           <label>Masalah / kerosakan yang dilaporkan *<textarea name="problem" rows="3" required>${esc(j.problem)}</textarea></label>
           <div class="grid3">
             <label>Anggaran harga (RM)<input name="estimate" type="number" step="0.01" min="0" inputmode="decimal" value="${esc(j.estimate)}"></label>
@@ -1489,6 +1563,115 @@
         brandOther.value = v;
         brandOther.hidden = false;
       }
+    }
+
+    // ---- Ujian device semasa diterima: tekan yang rosak sahaja ----
+    if (tState) {
+      const drawTest = () => {
+        $('#tchips').classList.toggle('dead', tState.dead);
+        $('#tchips').innerHTML = tState.items
+          .map((it) => {
+            const bad = tState.bad.has(it);
+            return `<button type="button" class="tchip ${bad ? 'bad' : ''}" data-t="${esc(it)}" ${tState.dead ? 'disabled' : ''}><span class="ti">${
+              tState.dead ? '–' : bad ? '❌' : '✅'
+            }</span>${esc(it)}</button>`;
+          })
+          .join('');
+        $('#tDead').textContent = tState.dead ? '✔ Device boleh diuji' : '📴 Device mati / tak boleh uji';
+        $('#tDead').classList.toggle('on', tState.dead);
+      };
+      $('#tchips').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-t]');
+        if (!b || tState.dead) return;
+        const it = b.dataset.t;
+        if (tState.bad.has(it)) tState.bad.delete(it);
+        else tState.bad.add(it);
+        drawTest();
+      });
+      $('#tDead').addEventListener('click', () => {
+        tState.dead = !tState.dead;
+        drawTest();
+      });
+      drawTest();
+    }
+
+    // ---- Masalah pantas + harga kali lepas (rujukan sahaja) ----
+    {
+      const pr = $('#form [name=problem]');
+      const items = () =>
+        pr.value
+          .split(',')
+          .map((x) => x.trim())
+          .filter(Boolean);
+      const normDev = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      let priceJobs = null;
+      let hintSeq = 0;
+      const curBrand = () => (brandSel.value === '__other' ? brandOther.value : brandSel.value) || '';
+      const drawHint = async () => {
+        const seq = ++hintSeq;
+        const sel = $$('#qp .chip.on').map((b) => b.dataset.qp);
+        const model = normDev($('#form [name=model]').value);
+        if (!sel.length || !model) return ($('#qpHint').innerHTML = '');
+        if (!priceJobs) priceJobs = await DB.allJobs({ full: CLOUD }).catch(() => []);
+        if (seq !== hintSeq || !$('#qpHint')) return;
+        const brand = normDev(curBrand());
+        const qs = quickList().map((q) => q.toLowerCase());
+        const rows = sel.map((p) => {
+          const pl = p.toLowerCase();
+          const hits = priceJobs
+            .filter(
+              (x) =>
+                x.status === 'diambil' &&
+                x.pickup &&
+                Number(x.pickup.finalPrice) > 0 &&
+                !x.warrantyOf &&
+                (!job || x.id !== job.id) &&
+                normDev(x.device && x.device.model) === model &&
+                (!brand || !x.device.brand || normDev(x.device.brand) === brand) &&
+                String(x.problem || '').toLowerCase().includes(pl)
+            )
+            .map((x) => {
+              const prob = String(x.problem || '').toLowerCase();
+              return { x, multi: qs.filter((q) => prob.includes(q)).length > 1 };
+            })
+            // Utamakan job yang buat kerja ini SAHAJA (harga lebih tepat), kemudian yang terbaru
+            .sort((a, b) => a.multi - b.multi || String(b.x.pickup.at).localeCompare(String(a.x.pickup.at)));
+          if (!hits.length) return `<li><span>${esc(p)}</span><span class="muted">tiada rekod lepas</span></li>`;
+          const h = hits[0].x;
+          const multi = hits[0].multi;
+          return `<li><span>${esc(p)}</span><span><b>${money(h.pickup.finalPrice)}</b> <span class="muted small">${fmtDate(h.pickup.at, false)}${
+            multi ? ' · sekali dengan kerja lain' : ''
+          }${hits.length > 1 ? ` · ${hits.length} rekod` : ''}</span></span></li>`;
+        });
+        $('#qpHint').innerHTML = `<div class="qp-hint"><div class="small"><b>💡 Harga kali lepas</b> untuk ${esc(
+          [curBrand(), $('#form [name=model]').value.trim()].filter(Boolean).join(' ')
+        )} <span class="muted">(rujukan sahaja)</span></div><ul>${rows.join('')}</ul></div>`;
+      };
+      const sync = () => {
+        const cur = items().map((x) => x.toLowerCase());
+        $$('#qp [data-qp]').forEach((b) => b.classList.toggle('on', cur.includes(b.dataset.qp.toLowerCase())));
+        drawHint();
+      };
+      $('#qp').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-qp]');
+        if (!b) return;
+        const list = items();
+        const i = list.findIndex((x) => x.toLowerCase() === b.dataset.qp.toLowerCase());
+        if (i >= 0) list.splice(i, 1);
+        else list.push(b.dataset.qp);
+        pr.value = list.join(', ');
+        sync();
+      });
+      let qt;
+      const later = () => {
+        clearTimeout(qt);
+        qt = setTimeout(sync, 300);
+      };
+      pr.addEventListener('input', later);
+      $('#form [name=model]').addEventListener('input', later);
+      brandSel.addEventListener('change', later);
+      brandOther.addEventListener('input', later);
+      sync();
     }
 
     // ---- Pelanggan lama & claim waranti (borang baru sahaja) ----
@@ -1677,6 +1860,9 @@
         accessoriesOther: fd.get('accOther').trim(),
         condition: fd.getAll('cond'),
         conditionNote: fd.get('condNote').trim(),
+        test: tState
+          ? { items: tState.items.slice(), bad: tState.items.filter((x) => tState.bad.has(x)), dead: tState.dead }
+          : (base && base.test) || null,
         problem: fd.get('problem').trim(),
         estimate: num(fd.get('estimate')),
         deposit: num(fd.get('deposit')),
@@ -3183,11 +3369,14 @@
       const days = daysSince(j.createdAt);
       const late = j.eta && new Date(j.eta + 'T23:59:59') < new Date() && ['diterima', 'diperiksa', 'dibaiki', 'menunggu_part'].includes(j.status);
       const lateDays = late ? Math.max(1, Math.floor((today - new Date(j.eta + 'T00:00:00')) / 864e5)) : 0;
-      return `<div class="mjob ${late ? 'late' : ''}">
+      const sd = stuckDays(j);
+      return `<div class="mjob ${late || sd ? 'late' : ''}">
         <div class="job-top"><a href="#/job/${encodeURIComponent(j.id)}"><strong>${esc(j.id)}</strong></a>${badge(j.status)}</div>
         <div class="job-dev">${esc([j.device.brand, j.device.model].filter(Boolean).join(' '))}${j.warrantyOf ? ' <span class="kod">🛡 Waranti</span>' : ''}</div>
         <div class="small">${esc(j.problem)}</div>
-        <div class="small muted">${days} hari dalam kedai${j.eta ? ` · Anggaran siap ${fmtDate(j.eta, false)}` : ''}${late ? ` · <strong class="late-txt">Lewat ${lateDays} hari</strong>` : ''}</div>
+        <div class="small muted">${days} hari dalam kedai${j.eta ? ` · Anggaran siap ${fmtDate(j.eta, false)}` : ''}${late ? ` · <strong class="late-txt">Lewat ${lateDays} hari</strong>` : ''}${
+          sd ? ` · <strong class="late-txt">⏰ Status tak bertukar ${sd} hari</strong>` : ''
+        }</div>
         <div class="mjob-acts">${actions}</div>
       </div>`;
     };
@@ -3710,6 +3899,14 @@
             <label>Device dianggap terbiar selepas (hari)<input name="abandonDays" type="number" min="1" value="${esc(settings.abandonDays)}"></label>
           </div>
           <div class="grid2">
+            <label>Amaran "job lambat" bila status tak bertukar (hari)<input name="lateDays" type="number" min="1" value="${esc(settings.lateDays || 2)}"></label>
+            <p class="small muted" style="align-self:end">Untuk status Diterima, Diperiksa, Menunggu part dan Dalam pembaikan.</p>
+          </div>
+          <div class="grid2">
+            <label>Butang masalah pantas (satu baris satu)<textarea name="quickProblems" rows="6">${esc(quickList().join('\n'))}</textarea></label>
+            <label>Senarai ujian device semasa terima (satu baris satu)<textarea name="testItems" rows="6">${esc(testList().join('\n'))}</textarea></label>
+          </div>
+          <div class="grid2">
             <label>PIC repair / technician (satu nama satu baris)<textarea name="pics" rows="5">${esc((settings.pics || []).join('\n'))}</textarea></label>
             <label>Slogan (jalur atas)<input name="slogan" value="${esc(settings.slogan)}"></label>
           </div>
@@ -3816,6 +4013,9 @@
         warrantyOptions: fd.get('warrantyOptions').trim() || DEFAULT_SETTINGS.warrantyOptions,
         remindDays: num(fd.get('remindDays')) || 3,
         abandonDays: num(fd.get('abandonDays')) || 30,
+        lateDays: num(fd.get('lateDays')) || 2,
+        quickProblems: fd.get('quickProblems').trim(),
+        testItems: fd.get('testItems').trim() || DEFAULT_SETTINGS.testItems,
         terms: fd.get('terms').trim(),
         pics: fd.get('pics').split('\n').map((x) => x.trim()).filter(Boolean),
         slogan: fd.get('slogan').trim(),
@@ -4006,7 +4206,7 @@
   /* ---------------- start ---------------- */
   /* ---------- semakan versi: pastikan semua telefon guna versi terbaru ----------
      Bila kemaskini app: naikkan APP_VERSION, version.json dan ?v= dalam index.html/resit.html */
-  const APP_VERSION = '31';
+  const APP_VERSION = '32';
 
   async function latestVersion() {
     try {
