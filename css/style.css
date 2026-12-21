@@ -743,3 +743,11 @@ body.kad-page main { padding-top: 20px; }
 #newjob-bar .nj-go { font-weight: 700; font-size: 14px; white-space: nowrap; }
 #newjob-bar .nj-x { background: rgba(255, 255, 255, .22); color: #fff; border: 0; border-radius: 999px; width: 30px; height: 30px; font-size: 14px; cursor: pointer; flex: 0 0 auto; }
 @media print { #newjob-bar, .refresh-btn { display: none !important; } }
+
+/* ---------- v30: senarai waranti aktif (app Waranti) ---------- */
+.w-active summary { cursor: pointer; list-style: none; }
+.w-active summary::-webkit-details-marker { display: none; }
+.w-active summary h3 { display: inline; margin: 0; }
+.w-active summary::after { content: '▾'; float: right; color: var(--muted); }
+.w-active[open] summary::after { content: '▴'; }
+.w-active[open] summary { margin-bottom: 10px; }

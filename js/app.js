@@ -968,8 +968,13 @@
         return await viewWHome();
       }
       if (!parts.length) return await viewList();
-      if (parts[0] === 'baru') return await viewForm(undefined, new URLSearchParams(query));
-      if (parts[0] === 'claim') return await viewClaimSearch();
+      if (parts[0] === 'baru') {
+        const qp = new URLSearchParams(query);
+        // Claim waranti kini dalam app Waranti sahaja (link lama ?claim=ID)
+        if (qp.get('claim')) return location.replace('waranti.html#/w/' + encodeURIComponent(qp.get('claim')));
+        return await viewForm(undefined, qp);
+      }
+      if (parts[0] === 'claim') return location.replace('waranti.html');
       if (parts[0] === 'edit' && parts[1]) return await viewForm(decodeURIComponent(parts[1]));
       if (parts[0] === 'job' && parts[1]) return await viewJob(decodeURIComponent(parts[1]), new URLSearchParams(query));
       if (parts[0] === 'ambil' && parts[1]) return await viewPickup(decodeURIComponent(parts[1]));
@@ -1152,7 +1157,7 @@
         </div>
         <div class="hero-actions">
           <a class="btn primary" href="#/baru">＋ Terima device</a>
-          <a class="btn claim-btn" href="#/claim">🛡 Claim waranti</a>
+          <a class="btn claim-btn" href="waranti.html">🛡 App Waranti</a>
           <a class="btn owner-only" href="#/laporan">Laporan</a>
         </div>
       </section>
@@ -1190,11 +1195,9 @@
       const today = new Date().toDateString();
 
       const partial = CLOUD && !DB.isFullLoaded();
-      const warrantyN = jobs.filter((j) => j.status === 'diambil' && warrantyActive(j)).length;
       const tiles = [{ key: 'aktif', label: 'Dalam kedai', color: '#18201b', n: active }]
         .concat(STATUS.map((s) => ({ key: s.key, label: s.label, color: s.color, n: partial && !isActive({ status: s.key }) ? null : counts[s.key] || 0 })))
         .concat([
-          { key: 'waranti', label: '🛡 Waranti aktif', color: '#15803d', n: partial ? null : warrantyN },
           { key: 'semua', label: 'Semua rekod', color: '#94a3b8', n: partial ? null : jobs.length },
         ]);
       $('#stats').innerHTML = tiles
@@ -1214,7 +1217,6 @@
       const filters = [
         { key: 'aktif', label: `Aktif (${active})` },
         { key: 'semua', label: partial ? 'Semua rekod' : `Semua (${jobs.length})` },
-        { key: 'waranti', label: partial ? '🛡 Waranti aktif' : `🛡 Waranti aktif (${warrantyN})` },
       ].concat(STATUS.map((s) => ({ key: s.key, label: s.label + (partial && !isActive({ status: s.key }) ? '' : ` (${counts[s.key] || 0})`) })));
       $('#f').innerHTML = filters
         .map((f) => `<option value="${f.key}" ${listFilter.status === f.key ? 'selected' : ''}>${esc(f.label)}</option>`)
@@ -1227,8 +1229,7 @@
       const codeHit = (j) => !!q && !!j.pickupCode && j.pickupCode === q;
       const out = jobs.filter((j) => {
         if (listFilter.status === 'aktif' && !searchAll && !isActive(j)) return false;
-        if (listFilter.status === 'waranti' && !(j.status === 'diambil' && warrantyActive(j))) return false;
-        if (!['aktif', 'semua', 'waranti'].includes(listFilter.status) && j.status !== listFilter.status) return false;
+        if (!['aktif', 'semua'].includes(listFilter.status) && j.status !== listFilter.status) return false;
         if (listFilter.pic === '__none' && j.pic) return false;
         if (listFilter.pic && listFilter.pic !== '__none' && j.pic !== listFilter.pic) return false;
         if (!q) return true;
@@ -1263,7 +1264,7 @@
 
       // Susunan: device dalam kedai ikut giliran sampai (#1 paling lama di atas);
       // Telah diambil / Semua / Waranti: terbaru di atas.
-      const newestFirst = searchAll || ['diambil', 'semua', 'waranti'].includes(listFilter.status);
+      const newestFirst = searchAll || ['diambil', 'semua'].includes(listFilter.status);
       const asc = (a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0);
       out.sort((a, b) => (newestFirst ? -asc(a, b) : asc(a, b)));
       // Carian semua rekod: device dalam kedai dahulu, kemudian yang telah diambil
@@ -1529,7 +1530,7 @@
             historyItem(
               x,
               `<div class="hist-btns"><button type="button" class="btn small" data-use="${esc(x.id)}">Guna device ini</button>${
-                warrantyActive(x) && x.id !== warrantyOf ? `<button type="button" class="btn small primary" data-claim="${esc(x.id)}">🛡 Claim waranti</button>` : ''
+                warrantyActive(x) ? `<a class="btn small" href="waranti.html#/w/${encodeURIComponent(x.id)}">🛡 Masih dalam waranti: buka app Waranti</a>` : ''
               }</div>`
             )
           )
@@ -1556,47 +1557,15 @@
       });
       $('#custHistory').addEventListener('click', (e) => {
         const use = e.target.closest('[data-use]');
-        const claim = e.target.closest('[data-claim]');
-        const btn = use || claim;
-        if (!btn) return;
-        const src = histJobs.find((x) => x.id === (use ? use.dataset.use : claim.dataset.claim));
+        if (!use) return;
+        const src = histJobs.find((x) => x.id === use.dataset.use);
         if (!src) return;
-        if (claim) applyClaim(src);
-        else {
-          fillDevice(src);
-          toast('Maklumat device diisi');
-        }
-      });
-      function applyClaim(src) {
         fillDevice(src);
-        warrantyOf = src.id;
-        const kedai = $('#form [name=intakeWarranty][value=kedai]');
-        if (kedai) kedai.checked = true;
-        const pr = $('#form [name=problem]');
-        if (!/^Claim waranti/.test(pr.value)) pr.value = `Claim waranti (${src.id}): ` + pr.value;
-        $('#form [name=estimate]').value = 0;
-        $('#form [name=deposit]').value = 0;
-        const picSel = $('#form [name=pic]');
-        if (picSel && !picSel.value && src.pic) picSel.value = src.pic;
-        drawBanner();
-        drawHistory();
-        toast('Claim waranti untuk ' + src.id);
-      }
-      // Dibuka dari butang 'Buat claim waranti' / halaman Claim waranti
-      const claimId = params && params.get('claim');
-      if (claimId) {
-        const src = await DB.getJob(claimId).catch(() => null);
-        if (src && warrantyActive(src)) {
-          $('#form [name=name]').value = src.customer.name;
-          $('#form [name=phone]').value = src.customer.phone;
-          if (!histJobs.some((x) => x.id === src.id)) histJobs = [src].concat(histJobs);
-          applyClaim(src);
-          lookup();
-        } else if (src) toast(`Waranti ${claimId} telah tamat – terima sebagai repair biasa`);
-      }
+        toast('Maklumat device diisi');
+      });
       // Dari app Waranti: waranti tamat -> terima sebagai repair baru (isi pelanggan & device)
       const dariId = params && params.get('dari');
-      if (dariId && !claimId) {
+      if (dariId) {
         const src = await DB.getJob(dariId).catch(() => null);
         if (src) {
           $('#form [name=name]').value = src.customer.name;
@@ -1867,7 +1836,7 @@
             </div>`
                 : ''
             }
-            ${warrantyActive(job) ? `<a class="btn small primary block" href="#/baru?claim=${encodeURIComponent(job.id)}">🛡 Buat claim waranti</a>` : ''}
+            <a class="btn small primary block" href="waranti.html#/w/${encodeURIComponent(job.id)}">🛡 Buka dalam app Waranti</a>
             <details><summary class="small">Ubah tempoh waranti</summary>
               <form id="wForm" class="w-form">${warrantyField('w', job.pickup.warrantyDays || 0)}<button class="btn small primary" type="submit">Simpan</button></form>
             </details></div>`
@@ -2626,68 +2595,6 @@
     });
   }
 
-  /* ---------------- claim waranti: cari job lama ---------------- */
-  let claimQ = '';
-
-  async function viewClaimSearch() {
-    app.innerHTML = `
-      <section class="hero hero-sm">
-        <div>
-          <div class="eyebrow">Waranti</div>
-          <h1>🛡 Claim waranti</h1>
-          <p class="muted">Cari customer guna no. telefon, nama atau no. resit lama, kemudian tekan <strong>Claim</strong>.</p>
-        </div>
-        <div class="hero-actions"><a class="btn primary" href="waranti.html">📷 Buka app Waranti (scan QR)</a></div>
-      </section>
-      <div class="notice small">💡 <strong>App OGFIX Waranti</strong>: scan QR Kad Waranti pelanggan terus. Buka <strong>waranti.html</strong> dalam Safari → Share → <em>Add to Home Screen</em> untuk ikon sendiri.</div>
-      <section class="card">
-        <input type="search" id="cq" placeholder="No. telefon, nama atau no. resit lama…" value="${esc(claimQ)}" autocomplete="off">
-        <div id="cres"><div class="empty">Memuatkan…</div></div>
-      </section>`;
-    const all = await DB.allJobs({ full: CLOUD });
-    if (currentView !== 'claim' || !$('#cres')) return;
-    const done = all.filter((j) => j.status === 'diambil' && j.pickup);
-    const draw = () => {
-      const q = claimQ.trim().toLowerCase();
-      const qd = q.replace(/\D/g, '');
-      let list;
-      if (!q) {
-        list = done.filter(warrantyActive).sort((a, b) => (a.pickup.at < b.pickup.at ? 1 : -1));
-      } else {
-        list = done
-          .filter((j) => {
-            const hay = [j.id, j.customer.name, j.customer.phone, j.device.brand, j.device.model].join(' ').toLowerCase();
-            return hay.includes(q) || (qd.length >= 3 && (normPhone(j.customer.phone).includes(qd) || hay.replace(/\D/g, '').includes(qd)));
-          })
-          .sort((a, b) => (warrantyActive(b) - warrantyActive(a)) || (a.pickup.at < b.pickup.at ? 1 : -1));
-      }
-      $('#cres').innerHTML = `<p class="small muted">${q ? `${list.length} rekod ditemui` : `Semua device yang masih dalam waranti (${list.length})`}</p>` +
-        (list.length
-          ? `<ul class="hist-list claim-list">${list
-              .slice(0, 50)
-              .map((j) =>
-                historyItem(
-                  j,
-                  `<div class="hist-btns">${
-                    warrantyActive(j)
-                      ? `<a class="btn small primary" href="#/baru?claim=${encodeURIComponent(j.id)}">🛡 Claim waranti</a>`
-                      : '<span class="small muted">Waranti tamat – terima sebagai repair biasa</span> <a class="btn small" href="#/baru">＋ Terima</a>'
-                  }</div>`
-                )
-              )
-              .join('')}</ul>`
-          : `<div class="empty">${q ? 'Tiada rekod. Semak ejaan, atau cari guna no. telefon.' : 'Tiada device dalam tempoh waranti.'}</div>`);
-    };
-    let t;
-    $('#cq').addEventListener('input', (e) => {
-      claimQ = e.target.value;
-      clearTimeout(t);
-      t = setTimeout(draw, 200);
-    });
-    draw();
-    $('#cq').focus();
-  }
-
   /* =====================================================================
      APP MINI "OGFIX WARANTI" (waranti.html): scan QR Kad Waranti, semak,
      buat claim. Guna database & login yang sama dengan app utama.
@@ -2884,6 +2791,7 @@
         <div id="wres"></div>
       </section>
       <section class="card w-claims"><h3>🛠 Claim sedang dibaiki</h3><div id="wclaims"><div class="empty">Memuatkan…</div></div></section>
+      <details class="card w-active" id="wactiveBox"><summary><h3>🛡 Waranti aktif <span class="muted" id="wactiveN"></span></h3></summary><div id="wactive"></div></details>
       <p class="center small"><a href="index.html">↗ Buka app utama (Terima Device)</a></p>`;
     $('#btnScan').addEventListener('click', openScanner);
     let all = [];
@@ -2908,11 +2816,25 @@
       const open = all.filter((j) => j.warrantyOf && j.status !== 'diambil').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
       $('#wclaims').innerHTML = open.length ? `<div class="w-list">${open.map(wItem).join('')}</div>` : '<p class="small muted">Tiada claim dalam proses.</p>';
     };
+    // Semua device dalam tempoh waranti, yang paling hampir tamat di atas
+    const drawActive = () => {
+      const act = all
+        .filter((j) => j.status === 'diambil' && j.pickup && warrantyActive(j))
+        .sort((a, b) => warrantyUntil(a) - warrantyUntil(b));
+      $('#wactiveN').textContent = `(${act.length})`;
+      $('#wactive').innerHTML = act.length
+        ? `<p class="small muted">Paling hampir tamat di atas.${act.length > 100 ? ' 100 pertama dipapar, guna carian untuk yang lain.' : ''}</p><div class="w-list">${act
+            .slice(0, 100)
+            .map(wItem)
+            .join('')}</div>`
+        : '<p class="small muted">Tiada device dalam tempoh waranti.</p>';
+    };
     const refresh = async () => {
       all = await DB.allJobs({ full: CLOUD });
       if (currentView !== 'list' || !$('#wres')) return;
       drawRes();
       drawClaims();
+      drawActive();
     };
     listRefresh = refresh;
     let t;
@@ -4082,7 +4004,7 @@
   /* ---------------- start ---------------- */
   /* ---------- semakan versi: pastikan semua telefon guna versi terbaru ----------
      Bila kemaskini app: naikkan APP_VERSION, version.json dan ?v= dalam index.html/resit.html */
-  const APP_VERSION = '29';
+  const APP_VERSION = '30';
 
   async function latestVersion() {
     try {
