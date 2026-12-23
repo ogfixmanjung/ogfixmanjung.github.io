@@ -815,7 +815,7 @@
   }
 
   async function markRack(id) {
-    const cur = await DB.getJob(id);
+    const cur = await freshById(id);
     if (!cur || !inRackStatus(cur)) return null;
     const f = JSON.parse(JSON.stringify(cur));
     f.rackCheck = { at: new Date().toISOString(), by: me() || actor() || '' };
@@ -884,9 +884,14 @@
   /* Salinan TERKINI job sebelum ubah & simpan. Halaman yang lama terbuka mungkin
      pegang data lama; jika staff lain sudah ubah job ini, simpanan dengan log lama
      akan ditolak oleh server (status nampak "tak berubah"). */
+  /* Salinan terkini dari server (cloud) sebelum ubah & simpan */
+  function freshById(id) {
+    return DB.getJobFresh ? DB.getJobFresh(id) : DB.getJob(id);
+  }
+
   async function freshJob(job) {
     try {
-      const j = await DB.getJob(job.id);
+      const j = await freshById(job.id);
       if (j) return JSON.parse(JSON.stringify(j));
     } catch (e) {}
     return job;
@@ -896,7 +901,8 @@
   function saveJob(job, photos) {
     if (!CLOUD) return DB.putJob(job, photos);
     if (!job.receiptToken) job.receiptToken = R.newReceiptToken();
-    return DB.putJob(job, photos, R.publicPayload(job, settings));
+    // Fungsi (bukan objek): kalau simpanan perlu digabung semula, resit dijana dari versi akhir
+    return DB.putJob(job, photos, (j) => R.publicPayload(j, settings));
   }
 
   function canEditSettings() {
@@ -3863,7 +3869,8 @@
       const take = e.target.closest('[data-take]');
       if (!act && !take) return;
       if (take) {
-        const j2 = await DB.getJob(take.dataset.take);
+        const j2 = await freshById(take.dataset.take);
+        if (!j2) return refresh();
         addLog(j2, 'edit', [{ f: 'PIC repair', from: j2.pic || '', to: mine }]);
         j2.pic = mine;
         j2.updatedAt = new Date().toISOString();
@@ -3877,7 +3884,7 @@
       const status = act.dataset.act;
       act.disabled = true;
       // Data terkini (bukan salinan lama) supaya simpanan tidak ditolak server
-      const j = await DB.getJob(act.dataset.id);
+      const j = await freshById(act.dataset.id);
       if (!j) return refresh();
       try {
         savedToast(await applyStatus(j, status, ''), `${j.id}: ${R.statusInfo(status).label}`);
@@ -4630,7 +4637,7 @@
   /* ---------------- start ---------------- */
   /* ---------- semakan versi: pastikan semua telefon guna versi terbaru ----------
      Bila kemaskini app: naikkan APP_VERSION, version.json dan ?v= dalam index.html/resit.html */
-  const APP_VERSION = '37';
+  const APP_VERSION = '38';
 
   async function latestVersion() {
     try {
@@ -4705,7 +4712,7 @@
     window.addEventListener('online', () => ready && syncNow(true));
     // Simpanan yang ditolak server SELEPAS app papar "akan sync": beritahu staff
     DB.onWriteError((err, label) => {
-      alert(`⚠️ Perubahan ${label ? 'pada ' + label + ' ' : ''}GAGAL disimpan ke server.\n\n${errMsg(err)}\n\nBuka semula rekod itu dan cuba lagi.`);
+      alert(`⚠️ Perubahan ${label ? 'pada ' + label + ' ' : ''}BELUM tersimpan ke server.\n\n${errMsg(err)}\n\nPaparan dah dikembalikan kepada data sebenar. ${err && err.code === 'ogfix/sudah-diambil' ? 'Tak perlu rekod sekali lagi.' : 'Buka semula rekod itu dan buat sekali lagi.'}`);
       if (ready) route();
     });
     DB.onAuth((u) => enterSession(u));
