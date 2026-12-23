@@ -17,6 +17,10 @@
   // Job yang sudah diketahui (untuk kesan "job baru" daripada staff lain)
   const seenIds = new Set();
   let listenStart = 0;
+  // Salinan job yang diberi kepada app untuk diubah (asas bila perlu gabung semula)
+  const bases = new Map();
+  // Job yang sedang disimpan semula selepas ditolak (paparan kekal versi staff)
+  const inflight = new Set();
 
   function loadScript(src) {
     return new Promise((resolve, reject) => {
@@ -61,6 +65,7 @@
       'auth/network-request-failed': 'Tiada sambungan internet.',
       'permission-denied': 'Akaun anda tiada kebenaran untuk tindakan ini.',
       'unavailable': 'Tiada sambungan internet.',
+      'ogfix/sudah-diambil': 'Device ini sudah direkod diambil oleh staff lain.',
     };
     return map[code] || (err && err.message) || String(err);
   }
@@ -73,6 +78,65 @@
         console.error(e);
       }
     });
+  }
+
+  /* ---- Simpanan job tahan konflik ----
+     Staff mesti simpan dari salinan terkini (rules: tambah tepat satu log). Kalau phone
+     pegang salinan lama (line putus / staff lain baru ubah), server tolak. Kita ambil
+     versi server, gabungkan perubahan staff ini, dan simpan semula. */
+  const logKey = (e) => [e && e.at, e && e.by, e && e.action].join('|');
+  const histKey = (h) => [h && h.status, h && h.at].join('|');
+  const SKIP_FIELDS = { id: 1, log: 1, history: 1, updatedAt: 1, active: 1 };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  function stable(v) {
+    if (v === undefined || v === null) return 'null';
+    if (Array.isArray(v)) return '[' + v.map(stable).join(',') + ']';
+    if (typeof v === 'object')
+      return '{' + Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}';
+    return JSON.stringify(v);
+  }
+  const isPrefix = (a, b) => a.length <= b.length && a.every((k, i) => k === b[i]);
+
+  /* Salinan asal yang menjadi punca perubahan ini (lognya awalan log job baru) */
+  function pickBase(id, job) {
+    const L = (job.log || []).map(logKey);
+    let best = null;
+    [bases.get(id), maps.full.get(id), maps.recent.get(id), maps.active.get(id)].forEach((c) => {
+      if (!c) return;
+      const cl = (c.log || []).map(logKey);
+      if (cl.length >= L.length || !isPrefix(cl, L)) return;
+      if (!best || cl.length > (best.log || []).length) best = c;
+    });
+    return best ? clone(best) : null;
+  }
+
+  /* Gabung: versi server + medan yang staff ini ubah + log/sejarah baru staff ini */
+  function rebase(base, mine, server) {
+    const out = clone(server);
+    Object.keys(Object.assign({}, base, mine)).forEach((k) => {
+      if (SKIP_FIELDS[k] || stable(mine[k]) === stable(base[k])) return;
+      if (mine[k] === undefined) delete out[k];
+      else out[k] = clone(mine[k]);
+    });
+    const sLog = server.log || [];
+    const sKeys = new Set(sLog.map(logKey));
+    const newLogs = (mine.log || []).filter((e) => !sKeys.has(logKey(e)));
+    out.log = sLog.concat(clone(newLogs));
+    const sH = server.history || [];
+    const known = new Set(sH.concat(base.history || []).map(histKey));
+    out.history = sH.concat(clone((mine.history || []).filter((h) => !known.has(histKey(h)))));
+    const now = new Date().toISOString();
+    out.updatedAt = mine.updatedAt && mine.updatedAt > now ? mine.updatedAt : now;
+    out.active = out.status !== 'diambil';
+    out.id = server.id;
+    return { data: out, newLogs };
+  }
+
+  function takenError() {
+    const e = new Error('Device ini sudah direkod diambil oleh staff lain. Buka semula rekod untuk lihat.');
+    e.code = 'ogfix/sudah-diambil';
+    return e;
   }
 
   function fromDoc(doc) {
@@ -132,6 +196,8 @@
                   else {
                     const job = fromDoc(ch.doc);
                     maps[key].set(ch.doc.id, job);
+                    // Salinan "semua rekod" juga dikemas kini, supaya data lama tidak muncul balik
+                    if (maps.full.has(job.id) && !inflight.has(job.id)) maps.full.set(job.id, job);
                     if (first) seenIds.add(job.id);
                     else if (ch.type === 'added') noteJob(job, ch.doc.metadata.hasPendingWrites);
                   }
@@ -284,6 +350,37 @@
       return snap.empty ? null : fromDoc(snap.docs[0]);
     },
 
+    /* Salinan TERKINI dari server untuk diubah & disimpan (fallback: cache bila offline) */
+    async getJobFresh(id, ms = 3000) {
+      const keep = (j) => {
+        const c = clone(j);
+        bases.set(c.id, clone(c));
+        return c;
+      };
+      const local = merged().find((j) => j.id === id);
+      let doc;
+      try {
+        doc = await Promise.race([
+          fs.collection('jobs').doc(id).get({ source: 'server' }),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms)),
+        ]);
+      } catch (e) {
+        if (local) return keep(local);
+        const j = await CloudDB.getJob(id);
+        return j ? keep(j) : null;
+      }
+      if (!doc.exists) return local ? keep(local) : null;
+      const srv = fromDoc(doc);
+      if (local) {
+        // Simpanan sendiri yang belum sampai server: guna salinan tempatan
+        const sl = (srv.log || []).map(logKey);
+        const ll = (local.log || []).map(logKey);
+        if (ll.length > sl.length && isPrefix(sl, ll)) return keep(local);
+      }
+      if (!inflight.has(id)) maps.full.set(id, srv);
+      return keep(srv);
+    },
+
     async getJob(id) {
       const hit = merged().find((j) => j.id === id);
       if (hit) return Object.assign({}, hit);
@@ -297,24 +394,83 @@
       const data = Object.assign({}, job);
       delete data.photos;
       data.active = data.status !== 'diambil';
-      const batch = fs.batch();
-      if (photos !== undefined) {
-        const old = Number(job.photoCount || 0);
-        photos.forEach((p, i) =>
-          batch.set(fs.collection('photos').doc(`${job.id}__${i}`), { jobId: job.id, i, data: p })
-        );
-        for (let i = photos.length; i < old; i++) batch.delete(fs.collection('photos').doc(`${job.id}__${i}`));
-        data.photoCount = photos.length;
-      }
-      batch.set(fs.collection('jobs').doc(job.id), JSON.parse(JSON.stringify(data)));
-      if (receipt && job.receiptToken) {
-        batch.set(fs.collection('receipts').doc(job.receiptToken), {
-          data: JSON.stringify(receipt),
-          updatedAt: new Date().toISOString(),
-        });
-      }
+      const old = Number(job.photoCount || 0);
+      if (photos !== undefined) data.photoCount = photos.length;
+      const base = pickBase(job.id, data);
+      const prev = maps.full.get(job.id);
+      const write = (d) => {
+        const batch = fs.batch();
+        if (photos !== undefined) {
+          photos.forEach((p, i) =>
+            batch.set(fs.collection('photos').doc(`${d.id}__${i}`), { jobId: d.id, i, data: p })
+          );
+          for (let i = photos.length; i < old; i++) batch.delete(fs.collection('photos').doc(`${d.id}__${i}`));
+        }
+        batch.set(fs.collection('jobs').doc(d.id), clone(d));
+        const rec = typeof receipt === 'function' ? receipt(d) : receipt;
+        if (rec && d.receiptToken) {
+          batch.set(fs.collection('receipts').doc(d.receiptToken), {
+            data: JSON.stringify(rec),
+            updatedAt: new Date().toISOString(),
+          });
+        }
+        return batch.commit();
+      };
+      const run = async () => {
+        try {
+          await write(data);
+          return;
+        } catch (err) {
+          if (!err || err.code !== 'permission-denied' || !base) throw err;
+          // Ditolak: phone pegang salinan lama. Ambil versi server, gabung, simpan semula.
+          inflight.add(job.id);
+          let last = err;
+          try {
+            for (let i = 0; i < 3; i++) {
+              if (i) await sleep(1500);
+              let srv;
+              try {
+                const doc = await fs.collection('jobs').doc(job.id).get({ source: 'server' });
+                if (!doc.exists) throw new Error('Rekod ini sudah dipadam.');
+                srv = fromDoc(doc);
+              } catch (e) {
+                last = e;
+                continue;
+              }
+              if (data.status === 'diambil' && base.status !== 'diambil' && srv.status === 'diambil') throw takenError();
+              const { data: d2, newLogs } = rebase(base, data, srv);
+              if (newLogs.length !== 1) continue;
+              try {
+                await write(d2);
+                maps.full.set(job.id, d2);
+                bases.set(job.id, clone(d2));
+                return;
+              } catch (e) {
+                last = e;
+                if (!e || e.code !== 'permission-denied') throw e;
+              }
+            }
+            throw last;
+          } finally {
+            inflight.delete(job.id);
+          }
+        }
+      };
       maps.full.set(job.id, data);
-      return settle(batch.commit(), 5000, job.id);
+      const p = run().catch(async (err) => {
+        // Gagal juga: kembalikan paparan kepada data sebenar (bukan versi yang tak tersimpan)
+        try {
+          const doc = await fs.collection('jobs').doc(job.id).get({ source: 'server' });
+          if (doc.exists) maps.full.set(job.id, fromDoc(doc));
+          else maps.full.delete(job.id);
+        } catch (e) {
+          if (prev) maps.full.set(job.id, prev);
+          else maps.full.delete(job.id);
+        }
+        emit();
+        throw err;
+      });
+      return settle(p, 5000, job.id);
     },
 
     async deleteJob(id) {
