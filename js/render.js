@@ -141,6 +141,20 @@
       </section>`;
   }
 
+  /* Kotak amaran untuk pelanggan (resit & kad). Baris pertama = tajuk besar, selebihnya kecil.
+     shop.warnMsg kosong = tiada kotak; tiada medan (resit lama) = ayat lalai. */
+  const DEFAULT_WARN =
+    '⚠️ JANGAN BAGI JATUH, PECAH, CALAR DAN MASUK AIR\nWaranti terbatal jika device terjatuh, pecah, calar atau masuk air.';
+  function warnHtml(shop) {
+    const raw = shop && shop.warnMsg != null ? String(shop.warnMsg) : DEFAULT_WARN;
+    const lines = raw.split('\n').map((t) => t.trim()).filter(Boolean);
+    if (!lines.length) return '';
+    return `<div class="warn-box"><div class="warn-big">${esc(lines[0])}</div>${lines
+      .slice(1)
+      .map((t) => `<div class="warn-small">${esc(t)}</div>`)
+      .join('')}</div>`;
+  }
+
   function renderReceipt(job, shop, opts = {}) {
     const isPublic = !!opts.isPublic;
     shop = shop || {};
@@ -184,6 +198,23 @@
       signIn = `<p class="small">✔ Pelanggan telah bersetuju dengan terma dan menandatangani secara digital pada ${fmtDate(job.createdAt)}.</p>`;
     }
 
+    // Repair terus (kerja siap masa customer tunggu): kerja + bayaran + waranti sahaja
+    function walkInBody(job, pk) {
+      pk = pk || {};
+      const until = pk.warrantyEnd ? fmtDate(pk.warrantyEnd, false) : pk.warrantyDays ? fmtDate(addDays(pk.at, pk.warrantyDays), false) : '';
+      return `<section><h3>Kerja Dibuat</h3><p>${esc(pk.note || job.problem) || '-'}</p>
+        ${row('Jenis', 'Repair terus (siap semasa pelanggan tunggu)')}
+        ${row('Dibuat oleh', esc(job.staff))}
+        ${!isPublic ? row('PIC repair', esc(job.pic)) : ''}
+      </section>
+      <section><h3>Bayaran & Waranti</h3>
+        ${row('Harga', money(pk.finalPrice))}
+        ${row('Dibayar', money(pk.paid))}
+        ${row('Cara bayaran', esc(pk.method))}
+        ${pk.warrantyDays ? row('Waranti', `${esc(pk.warrantyLabel || pk.warrantyDays + ' hari')} (sehingga ${until})`) : row('Waranti', 'Tiada waranti')}
+      </section>`;
+    }
+
     let pickup = '';
     if (pk) {
       const warrantyUntil = pk.warrantyEnd ? fmtDate(pk.warrantyEnd, false) : pk.warrantyDays ? fmtDate(addDays(pk.at, pk.warrantyDays), false) : '';
@@ -212,9 +243,9 @@
         ${window.OGFIX_LOGO ? OGFIX_LOGO('r-logo') : `<div class="r-shop">${esc(shop.name || 'OGFIX')}</div>`}
         ${shop.address ? `<div class="small">${esc(shop.address)}</div>` : ''}
         ${shop.phone ? `<div class="small">Tel: ${esc(shop.phone)}</div>` : ''}
-        <div class="r-title">RESIT PENERIMAAN DEVICE</div>
+        <div class="r-title">${job.walkIn ? 'RESIT REPAIR' : 'RESIT PENERIMAAN DEVICE'}</div>
         <div class="r-no">${esc(job.id)}</div>
-        <div class="small muted">Diterima: ${fmtDate(job.createdAt)}</div>
+        <div class="small muted">${job.walkIn ? 'Tarikh' : 'Diterima'}: ${fmtDate(job.createdAt)}</div>
         <div class="r-status">${badge(job.status)}</div>
         ${job.warrantyOf ? `<div class="r-warranty">🛡 Claim waranti · resit asal ${esc(job.warrantyOf)}</div>` : ''}
         ${
@@ -225,6 +256,7 @@
             : ''
         }
       </header>
+      ${warnHtml(shop)}
 
       <section><h3>Pelanggan</h3>
         ${row('Nama', esc(c.name))}
@@ -237,7 +269,7 @@
         ${!isPublic ? row(isPattern(d.passcode) ? 'Pattern' : 'Passcode / PIN', passcodeHtml(d.passcode)) : ''}
       </section>
 
-      <section><h3>Aksesori Diterima</h3>${list(
+      ${job.walkIn ? walkInBody(job, pk) : `<section><h3>Aksesori Diterima</h3>${list(
         (job.accessories || []).concat(job.accessoriesOther ? [job.accessoriesOther] : [])
       )}</section>
 
@@ -266,7 +298,7 @@ ${testSection(job.test)}
 
       ${pickup}
 
-      <section><h3>Pengesahan</h3>${signIn || '<p class="muted small">Tiada tandatangan</p>'}</section>
+      <section><h3>Pengesahan</h3>${signIn || '<p class="muted small">Tiada tandatangan</p>'}</section>`}
 
       ${
         terms.length
@@ -335,9 +367,10 @@ ${testSection(job.test)}
         signed: !!job.signIn,
         warrantyOf: job.warrantyOf || '',
         intakeWarranty: job.intakeWarranty || '',
+        walkIn: !!job.walkIn,
         pickup: pk,
       },
-      shop: { name: shop.name, address: shop.address, phone: shop.phone, terms: shop.terms },
+      shop: { name: shop.name, address: shop.address, phone: shop.phone, terms: shop.terms, warnMsg: shop.warnMsg == null ? DEFAULT_WARN : shop.warnMsg },
     };
   }
 
@@ -421,12 +454,13 @@ ${testSection(job.test)}
         <div class="kad-hint">${w.state === 'aktif' ? 'Tunjuk QR ini di kedai untuk claim waranti' : w.state === 'tamat' ? 'Waranti telah tamat' : 'Simpan kad ini'}</div>
       </div>
       <div class="kad-days"><div class="kad-big">${esc(dayTxt)}</div><div class="kad-state">${esc(state.txt)}</div></div>
+      ${warnHtml(shop)}
       <div class="kad-body">
         ${row('Device', esc([dev, d.color].filter(Boolean).join(' · ')))}
         ${row('No. resit', esc(job.id))}
         ${row('Pelanggan', esc(job.customer && job.customer.name))}
         ${row(pk.note ? 'Kerja dibuat' : 'Masalah', esc(pk.note || String(job.problem || '').replace(/^Claim waranti \([^)]*\):\s*/, '')))}
-        ${row('Tarikh diambil', pk.at ? fmtDate(pk.at, false) : '')}
+        ${row(job.walkIn ? 'Tarikh repair' : 'Tarikh diambil', pk.at ? fmtDate(pk.at, false) : '')}
         ${w.end ? row('Tempoh waranti', esc(w.label)) : ''}
         ${w.end ? row('Waranti sehingga', fmtDate(w.end.toISOString(), false)) : ''}
         ${job.warrantyOf ? row('Claim untuk resit', esc(job.warrantyOf)) : ''}
@@ -460,6 +494,7 @@ ${testSection(job.test)}
     patternSvg,
     STATUS,
     DEFAULT_TERMS,
+    DEFAULT_WARN,
     esc,
     statusInfo,
     badge,
