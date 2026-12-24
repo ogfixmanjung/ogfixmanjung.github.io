@@ -730,18 +730,35 @@
   }
 
   /* ---------- kod ambil (4 digit) ---------- */
+  /* Kod ambil rawak yang TIDAK pernah diguna (semak semua rekod, termasuk yang dah diambil),
+     supaya carian kod hanya jumpa satu phone. 4 digit; bila hampir penuh, tukar ke 5 digit. */
   async function newPickupCode() {
-    let used = new Set();
+    let jobs = [];
     try {
-      used = new Set((await DB.allJobs()).filter((j) => j.status !== 'diambil' && j.pickupCode).map((j) => j.pickupCode));
-    } catch (e) {}
+      jobs = await Promise.race([
+        DB.allJobs({ full: CLOUD }),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 8000)),
+      ]);
+    } catch (e) {
+      // Lambat / offline: guna rekod yang sudah ada dalam phone
+      jobs = await DB.allJobs().catch(() => []);
+    }
+    const used = new Set(jobs.map((j) => String(j.pickupCode || '')).filter(Boolean));
+    const used4 = Array.from(used).filter((c) => c.length === 4).length;
+    const [min, span] = used4 < 8000 ? [1000, 9000] : [10000, 90000];
     const buf = new Uint32Array(1);
-    for (let i = 0; i < 50; i++) {
+    for (let i = 0; i < 200; i++) {
       crypto.getRandomValues(buf);
-      const code = String(1000 + (buf[0] % 9000));
+      const code = String(min + (buf[0] % span));
       if (!used.has(code)) return code;
     }
-    return String(1000 + (buf[0] % 9000));
+    // Hampir penuh: cari kod kosong bermula dari titik rawak
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < span; i++) {
+      const code = String(min + ((buf[0] + i) % span));
+      if (!used.has(code)) return code;
+    }
+    return String(10000 + (buf[0] % 90000));
   }
 
   function codeLine(job) {
@@ -4637,7 +4654,7 @@
   /* ---------------- start ---------------- */
   /* ---------- semakan versi: pastikan semua telefon guna versi terbaru ----------
      Bila kemaskini app: naikkan APP_VERSION, version.json dan ?v= dalam index.html/resit.html */
-  const APP_VERSION = '38';
+  const APP_VERSION = '39';
 
   async function latestVersion() {
     try {
