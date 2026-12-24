@@ -24,6 +24,7 @@
   ];
   const PAY_METHODS = ['Tunai', 'Online Transfer', 'DuitNow QR', 'Kad Debit/Kredit', 'E-Wallet'];
   const DEFAULT_SETTINGS = {
+    warnMsg: window.R.DEFAULT_WARN,
     name: 'OGFIX',
     phone: '',
     address: '',
@@ -614,6 +615,53 @@
     );
   }
 
+  /* Mesej resit Repair Terus (kerja siap masa customer tunggu) */
+  function walkInMsg(job) {
+    const dev = [job.device.brand, job.device.model].filter(Boolean).join(' ');
+    const pk = job.pickup || {};
+    return (
+      `${greet(job.customer.name)}\n\nTerima kasih kerana memilih ${settings.name}.\n\n` +
+      `No. Resit: *${job.id}*\nDevice: ${dev}\nKerja dibuat: ${pk.note || job.problem}\n` +
+      `Harga: ${money(pk.finalPrice)} (${pk.method || ''})\n` +
+      `Waranti: ${pk.warrantyDays ? warrantyText(pk.warrantyDays, pk.warrantyLabel) : 'Tiada waranti'}\n\n` +
+      `Resit digital:\n${customerLink(job, settings)}\n\n${signoff()}`
+    );
+  }
+
+  /* Selepas serahan / Repair Terus: terus tawar hantar Kad Waranti (atau resit) ke WhatsApp.
+     onClose: buang parameter URL supaya tetingkap tidak keluar lagi. */
+  function sendAfterPrompt(job, title, onClose) {
+    if (kadReady(job)) {
+      if ((job.kadSent || []).length) return;
+      const w = R.warrantyInfo(job);
+      return waPrompt({
+        title,
+        info: `Hantar <b>Kad Waranti</b> (QR untuk claim) kepada ${esc(job.customer.name)} sekarang. Waranti ${esc(w.label)}${
+          w.end ? ' sehingga ' + esc(fmtDate(w.end.toISOString(), false)) : ''
+        }.`,
+        phone: job.customer.phone,
+        msg: kadMsg(job),
+        btn: 'Hantar Kad Waranti ke WhatsApp',
+        onWa: () => {
+          recordKad(job);
+          // tutup tetingkap selepas WhatsApp dibuka
+          setTimeout(() => $$('.wa-prompt [data-close]').forEach((b) => b.click()), 300);
+        },
+        onClose,
+      });
+    }
+    if (job.walkIn)
+      return waPrompt({
+        title,
+        info: `Hantar <b>resit</b> kepada ${esc(job.customer.name)} sekarang (repair ini tiada waranti).`,
+        phone: job.customer.phone,
+        msg: walkInMsg(job),
+        btn: 'Hantar Resit ke WhatsApp',
+        onWa: () => setTimeout(() => $$('.wa-prompt [data-close]').forEach((b) => b.click()), 300),
+        onClose,
+      });
+  }
+
   /* ---------- Kad Waranti Digital ---------- */
   /* Mesej Kad Waranti ikut templat di Tetapan (settings.kadMsg) */
   function kadMsg(job) {
@@ -1136,7 +1184,8 @@
     if (currentView === 'list' && MODE === 'main') clearNewJobs();
     try {
       if (MODE === 'waranti') {
-        if (parts[0] === 'w' && parts[1]) return await viewWJob(decodeURIComponent(parts[1]));
+        if (parts[0] === 'w' && parts[1]) return await viewWJob(decodeURIComponent(parts[1]), new URLSearchParams(query));
+        if (parts[0] === 'terus') return await viewTerus();
         if (parts[0] === 't' && parts[1]) return await viewWToken(decodeURIComponent(parts[1]));
         if (parts[0] === 'wclaim' && parts[1]) return await viewWClaim(decodeURIComponent(parts[1]));
         if (parts[0] === 'wtolak' && parts[1]) return await viewWReject(decodeURIComponent(parts[1]));
@@ -1153,6 +1202,7 @@
         return await viewForm(undefined, qp);
       }
       if (parts[0] === 'claim') return location.replace('waranti.html');
+      if (parts[0] === 'terus') return await viewTerus();
       if (parts[0] === 'edit' && parts[1]) return await viewForm(decodeURIComponent(parts[1]));
       if (parts[0] === 'job' && parts[1]) return await viewJob(decodeURIComponent(parts[1]), new URLSearchParams(query));
       if (parts[0] === 'ambil' && parts[1]) return await viewPickup(decodeURIComponent(parts[1]));
@@ -1335,6 +1385,7 @@
         </div>
         <div class="hero-actions">
           <a class="btn primary" href="#/baru">＋ Terima device</a>
+          <a class="btn terus-btn" href="#/terus">⚡ Repair Terus</a>
           <a class="btn claim-btn" href="waranti.html">🛡 App Waranti</a>
           <a class="btn owner-only" href="#/laporan">Laporan</a>
           ${refreshBtn('')}
@@ -2072,6 +2123,171 @@
     });
   }
 
+  /* ---------------- Repair Terus: kerja siap masa customer tunggu ----------------
+     Tiada kod ambil, tiada serahan: job terus direkod sebagai diambil + dibayar,
+     kemudian Kad Waranti (atau resit jika tiada waranti) dihantar ke WhatsApp. */
+  async function viewTerus() {
+    app.innerHTML = `
+      <form id="tsForm" class="card form" novalidate>
+        <h2>⚡ Repair Terus</h2>
+        <p class="small muted">Untuk kerja yang <b>siap terus masa customer tunggu</b>. Resit & Kad Waranti terus dijana. Tiada kod ambil, tiada rekod serahan.</p>
+        <fieldset><legend>Pelanggan</legend>
+          <div class="grid2">
+            <label>Nama pelanggan *<input name="name" autocomplete="off"></label>
+            <label>No. telefon (WhatsApp) *<input name="phone" type="tel" inputmode="tel" autocomplete="off" placeholder="01x-xxxxxxx"></label>
+          </div>
+        </fieldset>
+        <fieldset><legend>Device</legend>
+          <div class="grid2">
+            <label>Jenama *<select name="brandSel">${brandOptions('')}</select>
+              <input name="brandOther" placeholder="Taip jenama" class="w-custom" hidden></label>
+            <label>Model *<input name="model" autocomplete="off" placeholder="cth: iPhone 11, A12"></label>
+          </div>
+        </fieldset>
+        <fieldset><legend>Kerja & Bayaran</legend>
+          <div class="qp-label">Kerja pantas <span class="small muted">(tekan, boleh lebih dari satu)</span></div>
+          <div class="qp" id="qp">${quickList()
+            .map((q) => `<button type="button" class="chip" data-qp="${esc(q)}">${esc(q)}</button>`)
+            .join('')}</div>
+          <label>Kerja dibuat *<textarea name="work" rows="2" placeholder="cth: Tukar bateri, pasang tempered glass"></textarea></label>
+          <div class="grid3">
+            <label>Harga (RM) *<input name="price" type="number" step="0.01" min="0" inputmode="decimal"></label>
+            <label>Cara bayaran<select name="method">${PAY_METHODS.map((m) => `<option>${m}</option>`).join('')}</select></label>
+            <label>🛡 Waranti${warrantyField('warranty', settings.warrantyDays === '' ? 0 : settings.warrantyDays)}</label>
+          </div>
+          <label>PIC repair (technician)<select name="pic">${picOptions('')}</select></label>
+        </fieldset>
+        <div class="form-error" id="formError" hidden></div>
+        <div class="actions">
+          <a class="btn" href="#/">Batal</a>
+          <button class="btn primary" type="submit">Simpan & Hantar ke WhatsApp</button>
+        </div>
+      </form>`;
+    const f = $('#tsForm');
+    const brandSel = f.querySelector('[name=brandSel]');
+    const brandOther = f.querySelector('[name=brandOther]');
+    brandSel.addEventListener('change', () => {
+      brandOther.hidden = brandSel.value !== '__other';
+      if (!brandOther.hidden) brandOther.focus();
+    });
+    bindWarrantyField(f, 'warranty');
+    const work = f.querySelector('[name=work]');
+    const items = () => work.value.split(',').map((x) => x.trim()).filter(Boolean);
+    const sync = () => {
+      const cur = items().map((x) => x.toLowerCase());
+      $$('#qp [data-qp]').forEach((b) => b.classList.toggle('on', cur.includes(b.dataset.qp.toLowerCase())));
+    };
+    $('#qp').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-qp]');
+      if (!b) return;
+      const list = items();
+      const i = list.findIndex((x) => x.toLowerCase() === b.dataset.qp.toLowerCase());
+      if (i >= 0) list.splice(i, 1);
+      else list.push(b.dataset.qp);
+      work.value = list.join(', ');
+      sync();
+    });
+    work.addEventListener('input', sync);
+
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(f);
+      const errors = [];
+      const name = fd.get('name').trim();
+      const phone = fd.get('phone').trim();
+      const brand = fd.get('brandSel') === '__other' ? (fd.get('brandOther') || '').trim() : fd.get('brandSel') || '';
+      const price = num(fd.get('price'));
+      const war = readWarranty(fd, 'warranty');
+      if (!name) errors.push('Nama pelanggan');
+      if (phone.replace(/\D/g, '').length < 9) errors.push('No. telefon yang sah');
+      if (!brand) errors.push('Jenama');
+      if (!fd.get('model').trim()) errors.push('Model');
+      if (!fd.get('work').trim()) errors.push('Kerja dibuat');
+      if (price === '') errors.push('Harga');
+      if (!war) errors.push('Bilangan hari waranti');
+      const box = $('#formError');
+      if (errors.length) {
+        box.hidden = false;
+        box.innerHTML = '<strong>Sila lengkapkan:</strong> ' + errors.map(esc).join(', ');
+        box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+      box.hidden = true;
+      if (!phoneLooksOk(phone) && !confirm(phoneWarn(phone))) {
+        f.querySelector('[name=phone]').focus();
+        return;
+      }
+      const btn = f.querySelector('[type=submit]');
+      btn.disabled = true;
+      btn.textContent = 'Menyimpan…';
+      const now = new Date().toISOString();
+      const kerja = fd.get('work').trim();
+      const by = me() || actor() || '';
+      const data = {
+        id: await nextId(),
+        createdAt: now,
+        updatedAt: now,
+        walkIn: true,
+        status: 'diambil',
+        customer: { name, phone },
+        device: { brand, model: fd.get('model').trim(), color: '', imei: '', passcode: '' },
+        accessories: [],
+        accessoriesOther: '',
+        condition: [],
+        conditionNote: '',
+        test: null,
+        problem: kerja,
+        estimate: price,
+        deposit: 0,
+        eta: '',
+        staff: me() || localStorageGet('lastStaff') || '',
+        pic: fd.get('pic') || '',
+        intakeWarranty: '',
+        notes: '',
+        signIn: '',
+        agreed: false,
+        pickupCode: '',
+        history: [
+          { status: 'diterima', at: now, note: 'Repair terus (pelanggan tunggu)', by },
+          { status: 'diambil', at: now, note: kerja, by },
+        ],
+        pickup: {
+          at: now,
+          finalPrice: price,
+          paid: price,
+          method: fd.get('method'),
+          warrantyDays: war.days || '',
+          warrantyLabel: war.label,
+          warrantyEnd: null,
+          by: name,
+          note: kerja,
+          signOut: '',
+          staff: me(),
+          verified: 'Repair terus (pelanggan di kaunter)',
+        },
+      };
+      addLog(data, 'cipta', [
+        { f: 'Repair terus', from: '', to: `${kerja} · ${fmtVal(price, 'money')} (${data.pickup.method})` },
+        { f: 'Waranti', from: '', to: warrantyText(data.pickup.warrantyDays, data.pickup.warrantyLabel) },
+      ]);
+      let result;
+      try {
+        result = await saveJob(data);
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = 'Simpan & Hantar ke WhatsApp';
+        box.hidden = false;
+        box.textContent = 'Gagal simpan: ' + errMsg(err);
+        return;
+      }
+      savedToast(result, `${data.id} direkodkan`);
+      if (MODE === 'waranti') {
+        setVerified(data.id, 'Kaunter (repair terus)');
+        location.hash = '#/w/' + encodeURIComponent(data.id) + '?terus=1';
+      } else location.hash = '#/job/' + encodeURIComponent(data.id) + '?serah=1';
+    });
+  }
+
   /* ---------------- butiran job ---------------- */
   async function viewJob(id, params) {
     const job = await DB.getJob(id);
@@ -2098,7 +2314,7 @@
     app.innerHTML = `
       ${
         params && params.get('serah')
-          ? `<div class="notice">✔ Serahan direkodkan.${
+          ? `<div class="notice">✔ ${job.walkIn ? 'Repair terus' : 'Serahan'} direkodkan.${
               kadReady(job)
                 ? `<div class="notice-kad"><div><strong>🛡 Hantar Kad Waranti</strong> kepada pelanggan sekarang (link + QR untuk claim nanti).</div><button class="btn wa block big kad-send">📲 Hantar Kad Waranti ke WhatsApp</button></div>`
                 : ''
@@ -2288,29 +2504,14 @@
       // Ikut status: job Siap -> mesej Siap; Diambil -> Kad Waranti; selain itu -> resit penerimaan
       if (job.status === 'siap') return sendWa(statusWaMsg(job, 'siap', ''));
       if (kadReady(job)) return sendKad(job);
-      sendWa(receiptMsg(job));
+      sendWa(job.walkIn ? walkInMsg(job) : receiptMsg(job));
     });
     $$('.kad-send').forEach((b) => b.addEventListener('click', () => sendKad(job)));
-    // Selepas Sahkan Serahan: terus tawar hantar Kad Waranti (QR) ke WhatsApp customer
-    if (params && params.get('serah') && kadReady(job) && !(job.kadSent || []).length) {
-      const w = R.warrantyInfo(job);
-      waPrompt({
-        title: '✔ Serahan direkodkan',
-        info: `Hantar <b>Kad Waranti</b> (QR untuk claim) kepada ${esc(job.customer.name)} sekarang. Waranti ${esc(w.label)}${
-          w.end ? ' sehingga ' + esc(fmtDate(w.end.toISOString(), false)) : ''
-        }.`,
-        phone: job.customer.phone,
-        msg: kadMsg(job),
-        btn: 'Hantar Kad Waranti ke WhatsApp',
-        onWa: () => {
-          recordKad(job);
-          // tutup tetingkap selepas WhatsApp dibuka
-          setTimeout(() => $$('.wa-prompt [data-close]').forEach((b) => b.click()), 300);
-        },
-        // buang ?serah supaya tetingkap tidak keluar lagi bila halaman dimuat semula
-        onClose: () => history.replaceState(null, '', '#/job/' + encodeURIComponent(job.id)),
-      });
-    }
+    // Selepas Sahkan Serahan / Repair Terus: terus tawar hantar Kad Waranti (QR) atau resit ke WhatsApp customer
+    if (params && params.get('serah'))
+      sendAfterPrompt(job, job.walkIn ? '⚡ Repair terus direkodkan' : '✔ Serahan direkodkan', () =>
+        history.replaceState(null, '', '#/job/' + encodeURIComponent(job.id))
+      );
     $$('.kad-copy').forEach((b) => b.addEventListener('click', () => copyText(R.kadLink(job, settings), 'Link Kad Waranti disalin')));
     $('#btnCopy').addEventListener('click', async () => {
       try {
@@ -3225,6 +3426,7 @@
       <section class="w-home">
         <button type="button" class="w-scan" id="btnScan"><span class="w-scan-ic">📷</span>SCAN QR WARANTI</button>
         <div class="w-refresh">${refreshBtn('block')}</div>
+        <a class="btn block terus-btn" href="#/terus">⚡ Repair Terus <span class="small">(siap terus, terus hantar resit / kad)</span></a>
         <label class="w-search">Atau cari manual
           <input type="search" id="wq" placeholder="No. telefon, nama atau no. resit…" value="${esc(wQ)}" autocomplete="off">
         </label>
@@ -3298,7 +3500,7 @@
       <div class="btn-col"><a class="btn primary" href="#/">← Kembali</a></div></div>`;
   }
 
-  async function viewWJob(id) {
+  async function viewWJob(id, params) {
     let job = await DB.getJob(id);
     if (!job) {
       app.innerHTML = `<div class="card"><h2>Rekod tidak dijumpai</h2><p>${esc(id)}</p><a class="btn primary" href="#/">← Kembali</a></div>`;
@@ -3413,6 +3615,8 @@
         </div>
       </div>`;
     $$('.kad-send').forEach((b) => b.addEventListener('click', () => sendKad(job)));
+    if (params && params.get('terus'))
+      sendAfterPrompt(job, '⚡ Repair terus direkodkan', () => history.replaceState(null, '', '#/w/' + encodeURIComponent(job.id)));
     if ($('#wvForm'))
       $('#wvForm').addEventListener('submit', (e) => {
         e.preventDefault();
@@ -4381,6 +4585,11 @@
             <label>⭐ Link Google Review<input name="reviewLink" type="url" value="${esc(settings.reviewLink)}" placeholder="https://g.page/r/…/review"></label>
             <label>Mesej minta review ({kedai}, {nama}, {link})<textarea name="reviewMsg" rows="4">${esc(settings.reviewMsg)}</textarea></label>
           </div>
+          <label>⚠️ Kotak amaran pada resit & kad waranti (baris pertama = tajuk besar)
+            <textarea name="warnMsg" rows="3">${esc(settings.warnMsg == null ? DEFAULT_SETTINGS.warnMsg : settings.warnMsg)}</textarea>
+          </label>
+          <p class="small muted" style="margin-top:-6px">Kosongkan jika tak mahu kotak amaran.
+            <button type="button" class="linkbtn" id="warnReset">Guna semula ayat asal</button></p>
           <label>Terma & syarat (satu baris = satu syarat)<textarea name="terms" rows="8">${esc(settings.terms)}</textarea></label>
           <div class="actions"><button class="btn primary" type="submit">Simpan Tetapan</button></div>
         </fieldset>
@@ -4447,6 +4656,12 @@
       });
     }
 
+    if ($('#warnReset'))
+      $('#warnReset').addEventListener('click', () => {
+        $('#setForm [name=warnMsg]').value = DEFAULT_SETTINGS.warnMsg;
+        toast('Ayat asal dimasukkan – tekan Simpan Tetapan');
+      });
+
     if ($('#kadReset'))
       $('#kadReset').addEventListener('click', () => {
         $('#setForm [name=kadMsg]').value = DEFAULT_SETTINGS.kadMsg;
@@ -4476,6 +4691,7 @@
         quickProblems: fd.get('quickProblems').trim(),
         testItems: fd.get('testItems').trim() || DEFAULT_SETTINGS.testItems,
         terms: fd.get('terms').trim(),
+        warnMsg: fd.get('warnMsg').trim(),
         pics: fd.get('pics').split('\n').map((x) => x.trim()).filter(Boolean),
         slogan: fd.get('slogan').trim(),
         reviewLink: fd.get('reviewLink').trim(),
@@ -4666,7 +4882,7 @@
   /* ---------------- start ---------------- */
   /* ---------- semakan versi: pastikan semua telefon guna versi terbaru ----------
      Bila kemaskini app: naikkan APP_VERSION, version.json dan ?v= dalam index.html/resit.html */
-  const APP_VERSION = '40';
+  const APP_VERSION = '41';
 
   async function latestVersion() {
     try {

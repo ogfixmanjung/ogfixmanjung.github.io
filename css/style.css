@@ -825,3 +825,13 @@ body.kad-page main { padding-top: 20px; }
 .mjob-cust { margin-top: 2px; }
 .mjob .contact-btns { max-width: 320px; }
 @media print { .contact-btns, .contact-card { display: none !important; } }
+
+/* v41: kotak amaran pelanggan (resit & kad) */
+.warn-box { margin: 12px 0; padding: 12px 14px; border: 2px solid #c62828; background: #fdecea; color: #8e1b1b; border-radius: 10px; text-align: center; }
+.warn-box .warn-big { font-weight: 800; font-size: 1.05rem; line-height: 1.35; letter-spacing: .2px; }
+.warn-box .warn-small { font-size: .85rem; margin-top: 4px; }
+.kad .warn-box { margin: 10px 14px; }
+@media print { .warn-box { border-color: #000; background: none; color: #000; } }
+/* v41: Repair Terus */
+.terus-btn { border-color: #f9a825; background: #fff8e1; color: #6d4c00; font-weight: 700; }
+.w-home .terus-btn { margin-top: 10px; }
