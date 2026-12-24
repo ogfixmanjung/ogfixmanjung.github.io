@@ -7,15 +7,15 @@
   <meta name="robots" content="noindex">
   <meta name="theme-color" content="#1d3a2a">
   <link rel="icon" href="img/favicon.png" type="image/png">
-  <link rel="stylesheet" href="css/style.css?v=39">
+  <link rel="stylesheet" href="css/style.css?v=40">
 </head>
 <body class="public kad-page">
   <main id="app"></main>
-  <script src="js/config.js?v=39"></script>
-  <script src="js/logo.js?v=39"></script>
-  <script src="js/vendor/qrcode.min.js?v=39"></script>
-  <script src="js/render.js?v=39"></script>
-  <script src="js/export.js?v=39"></script>
+  <script src="js/config.js?v=40"></script>
+  <script src="js/logo.js?v=40"></script>
+  <script src="js/vendor/qrcode.min.js?v=40"></script>
+  <script src="js/render.js?v=40"></script>
+  <script src="js/export.js?v=40"></script>
   <script>
     window.addEventListener('hashchange', function () { location.reload(); });
     (function () {
@@ -63,6 +63,7 @@
         fetch(url)
           .then(function (r) {
             if (r.status === 404 || r.status === 403) throw 'notfound';
+            if (r.status === 429) throw 'busy';
             if (!r.ok) throw 'net';
             return r.json();
           })
@@ -73,6 +74,7 @@
           })
           .catch(function (e) {
             if (e === 'notfound') fail('Kad tidak dijumpai', 'Kad waranti ini mungkin telah dipadam. Sila hubungi kedai.');
+            else if (e === 'busy') fail('Server sibuk', 'Server kedai sibuk sekarang. Cuba lagi sekejap lagi, atau hubungi kedai.');
             else fail('Tidak dapat memuatkan kad', 'Semak sambungan internet anda dan cuba lagi.');
           });
         return;

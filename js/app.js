@@ -730,35 +730,47 @@
   }
 
   /* ---------- kod ambil (4 digit) ---------- */
-  /* Kod ambil rawak yang TIDAK pernah diguna (semak semua rekod, termasuk yang dah diambil),
-     supaya carian kod hanya jumpa satu phone. 4 digit; bila hampir penuh, tukar ke 5 digit. */
+  /* Kod ambil rawak yang TIDAK pernah diguna (termasuk job yang dah diambil), supaya carian
+     kod hanya jumpa satu phone. Cloud: tanya database untuk kod itu sahaja (~1 bacaan).
+     4 digit; bila kod 4 digit dah hampir penuh, tukar ke 5 digit. */
   async function newPickupCode() {
-    let jobs = [];
-    try {
-      jobs = await Promise.race([
-        DB.allJobs({ full: CLOUD }),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 8000)),
-      ]);
-    } catch (e) {
-      // Lambat / offline: guna rekod yang sudah ada dalam phone
-      jobs = await DB.allJobs().catch(() => []);
-    }
+    const jobs = await DB.allJobs().catch(() => []);
     const used = new Set(jobs.map((j) => String(j.pickupCode || '')).filter(Boolean));
-    const used4 = Array.from(used).filter((c) => c.length === 4).length;
-    const [min, span] = used4 < 8000 ? [1000, 9000] : [10000, 90000];
     const buf = new Uint32Array(1);
-    for (let i = 0; i < 200; i++) {
+    const rand = (five) => {
       crypto.getRandomValues(buf);
-      const code = String(min + (buf[0] % span));
+      return five ? String(10000 + (buf[0] % 90000)) : String(1000 + (buf[0] % 9000));
+    };
+    if (DB.codeTaken) {
+      let taken4 = 0;
+      for (let i = 0; i < 40; i++) {
+        const five = taken4 >= 8;
+        const code = rand(five);
+        if (used.has(code)) {
+          if (!five) taken4++;
+          continue;
+        }
+        const t = await DB.codeTaken(code);
+        if (t === false || t === null) return code; // null: offline, semak dalam phone sahaja
+        used.add(code);
+        if (!five) taken4++;
+      }
+      return rand(true);
+    }
+    // Mod tempatan: semua rekod ada dalam peranti
+    const used4 = Array.from(used).filter((c) => c.length === 4).length;
+    const five = used4 >= 8000;
+    for (let i = 0; i < 200; i++) {
+      const code = rand(five);
       if (!used.has(code)) return code;
     }
-    // Hampir penuh: cari kod kosong bermula dari titik rawak
+    const [min, span] = five ? [10000, 90000] : [1000, 9000];
     crypto.getRandomValues(buf);
     for (let i = 0; i < span; i++) {
       const code = String(min + ((buf[0] + i) % span));
       if (!used.has(code)) return code;
     }
-    return String(10000 + (buf[0] % 90000));
+    return rand(true);
   }
 
   function codeLine(job) {
@@ -4654,7 +4666,7 @@
   /* ---------------- start ---------------- */
   /* ---------- semakan versi: pastikan semua telefon guna versi terbaru ----------
      Bila kemaskini app: naikkan APP_VERSION, version.json dan ?v= dalam index.html/resit.html */
-  const APP_VERSION = '39';
+  const APP_VERSION = '40';
 
   async function latestVersion() {
     try {
