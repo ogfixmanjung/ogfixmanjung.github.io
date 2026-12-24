@@ -9,6 +9,7 @@
   let staffDoc = null;
   const maps = { active: new Map(), recent: new Map(), full: new Map() };
   let fullLoaded = false;
+  let fullLoading = null;
   let listenersReady = null;
   let unsubs = [];
   const changeCbs = [];
@@ -172,53 +173,174 @@
     });
   }
 
-  function jobQueries() {
-    const cutoff = new Date(Date.now() - RECENT_DAYS * 864e5).toISOString();
-    return {
-      active: fs.collection('jobs').where('active', '==', true),
-      recent: fs.collection('jobs').where('updatedAt', '>=', cutoff),
-    };
+  /* ---- Jimat bacaan (v40) ----
+     Firestore percuma: 50,000 bacaan sehari. Setiap dokumen yang diambil dari server = 1 bacaan.
+     Jadi: data lama diambil dari simpanan dalam phone (cache, 0 bacaan), dan dari server
+     hanya job yang BERUBAH sejak kali terakhir phone ini sync. */
+  const MARGIN = 20 * 60000; // jam phone staff mungkin tak sama: ambil lebih 20 minit ke belakang
+  const WEEK = 7 * 864e5;
+  const isoAt = (ms) => new Date(ms).toISOString();
+  const syncKey = () => 'ogfixSync:' + ((user && user.uid) || '');
+  function loadSync() {
+    try {
+      return JSON.parse(localStorage.getItem(syncKey()) || '{}') || {};
+    } catch (e) {
+      return {};
+    }
+  }
+  function saveSync(patch) {
+    try {
+      localStorage.setItem(syncKey(), JSON.stringify(Object.assign(loadSync(), patch)));
+    } catch (e) {}
+  }
+  function withTimeout(p, ms) {
+    return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+  }
+  const jobsCol = () => fs.collection('jobs');
+  const recentQuery = () => jobsCol().where('updatedAt', '>=', isoAt(Date.now() - RECENT_DAYS * 864e5));
+  const changedSince = (ms) => jobsCol().where('updatedAt', '>', isoAt(ms - MARGIN));
+
+  /* Masukkan versi terbaru satu job ke semua salinan dalam phone */
+  function applyJob(job, opts = {}) {
+    if (inflight.has(job.id)) return;
+    maps.recent.set(job.id, job);
+    if (maps.full.has(job.id) || fullLoaded) maps.full.set(job.id, job);
+    if (opts.fixActive) {
+      if (job.active) maps.active.set(job.id, job);
+      else maps.active.delete(job.id);
+    }
+  }
+  function forgetJob(id) {
+    maps.active.delete(id);
+    maps.recent.delete(id);
+    maps.full.delete(id);
+  }
+
+  /* Job keluar dari senarai aktif (cth: diambil): ambil versi terkini (1 bacaan) supaya
+     salinan lama (Siap) tidak muncul balik */
+  function refetch(id) {
+    jobsCol()
+      .doc(id)
+      .get()
+      .then((doc) => {
+        if (doc.exists) applyJob(fromDoc(doc));
+        else forgetJob(id);
+        emit();
+      })
+      .catch(() => {});
+  }
+
+  function listen(query, onDoc, onRemoved) {
+    return new Promise((resolve) => {
+      let first = true;
+      const unsub = query.onSnapshot(
+        (snap) => {
+          snap.docChanges().forEach((ch) => {
+            if (ch.type === 'removed') return onRemoved(ch.doc.id, first);
+            const job = fromDoc(ch.doc);
+            onDoc(job);
+            if (first) seenIds.add(job.id);
+            else if (ch.type === 'added') noteJob(job, ch.doc.metadata.hasPendingWrites);
+          });
+          if (first) {
+            first = false;
+            resolve();
+          } else emit();
+        },
+        (err) => {
+          console.error('listener', err);
+          first = false;
+          resolve();
+        }
+      );
+      unsubs.push(unsub);
+    });
+  }
+
+  /* Job 60 hari terakhir: dari cache + perubahan sahaja (sync penuh dari server seminggu sekali) */
+  async function loadRecent(startAt) {
+    const rec = loadSync();
+    const put = (snap) => snap.forEach((doc) => {
+      const j = fromDoc(doc);
+      maps.recent.set(j.id, j);
+      seenIds.add(j.id);
+    });
+    try {
+      if (rec.at && startAt - rec.at < WEEK && (!rec.recentAt || startAt - rec.recentAt < WEEK)) {
+        try {
+          put(await recentQuery().get({ source: 'cache' }));
+        } catch (e) {}
+        put(await withTimeout(changedSince(rec.at).get({ source: 'server' }), 10000));
+      } else {
+        put(await withTimeout(recentQuery().get({ source: 'server' }), 15000));
+        saveSync({ recentAt: startAt });
+      }
+      saveSync({ at: startAt });
+    } catch (e) {
+      // Offline / lambat: guna apa yang ada dalam phone
+      try {
+        put(await recentQuery().get({ source: 'cache' }));
+      } catch (e2) {}
+    }
+  }
+
+  /* Muat semua rekod: dari simpanan phone (0 bacaan) bila lengkap, atau dari server */
+  async function loadFull() {
+    const rec = loadSync();
+    const fill = (snap) =>
+      snap.forEach((doc) => {
+        if (inflight.has(doc.id)) return;
+        maps.full.set(doc.id, fromDoc(doc));
+        seenIds.add(doc.id);
+      });
+    let snap = null;
+    // Rekod penuh dari simpanan phone (0 bacaan) jika lengkap & disync penuh < 7 hari lalu
+    if (rec.fullAt && Date.now() - rec.fullAt < WEEK && rec.at) {
+      try {
+        const c = await jobsCol().get({ source: 'cache' });
+        if (c.size >= Math.floor((rec.fullCount || 0) * 0.98)) snap = c;
+      } catch (e) {}
+    }
+    if (snap) fill(snap);
+    else {
+      const at = Date.now();
+      snap = await jobsCol().get();
+      fill(snap);
+      if (!snap.metadata.fromCache) saveSync({ fullAt: at, fullCount: snap.size });
+    }
+    // Versi yang lebih baru (dari listener / perubahan) kekal diutamakan
+    ['recent', 'active'].forEach((k) =>
+      maps[k].forEach((j, id) => {
+        const f = maps.full.get(id);
+        if (!f || (j.updatedAt || '') >= (f.updatedAt || '')) maps.full.set(id, j);
+      })
+    );
+    fullLoaded = true;
+    if (!rec.fullAt || snap.metadata.fromCache) saveSync({ fullCount: Math.max(rec.fullCount || 0, maps.full.size) });
   }
 
   function startListeners() {
     if (listenersReady) return listenersReady;
-    const queries = jobQueries();
-    let pending = Object.keys(queries).length;
-    listenersReady = Promise.all(
-      Object.keys(queries).map(
-        (key) =>
-          new Promise((resolve) => {
-            let first = true;
-            const unsub = queries[key].onSnapshot(
-              (snap) => {
-                snap.docChanges().forEach((ch) => {
-                  if (ch.type === 'removed') maps[key].delete(ch.doc.id);
-                  else {
-                    const job = fromDoc(ch.doc);
-                    maps[key].set(ch.doc.id, job);
-                    // Salinan "semua rekod" juga dikemas kini, supaya data lama tidak muncul balik
-                    if (maps.full.has(job.id) && !inflight.has(job.id)) maps.full.set(job.id, job);
-                    if (first) seenIds.add(job.id);
-                    else if (ch.type === 'added') noteJob(job, ch.doc.metadata.hasPendingWrites);
-                  }
-                });
-                if (first) {
-                  first = false;
-                  if (--pending === 0) listenStart = Date.now();
-                  resolve();
-                } else emit();
-              },
-              (err) => {
-                console.error('listener', key, err);
-                if (first && --pending === 0) listenStart = Date.now();
-                first = false;
-                resolve();
-              }
-            );
-            unsubs.push(unsub);
-          })
-      )
-    );
+    const startAt = Date.now();
+    listenersReady = Promise.all([
+      // Job aktif (sedikit): dengar terus
+      listen(
+        jobsCol().where('active', '==', true),
+        (job) => {
+          maps.active.set(job.id, job);
+          if (maps.full.has(job.id) && !inflight.has(job.id)) maps.full.set(job.id, job);
+        },
+        (id, first) => {
+          maps.active.delete(id);
+          if (!first) refetch(id);
+        }
+      ),
+      loadRecent(startAt),
+      // Perubahan baru (semua staff) sejak app dibuka
+      listen(changedSince(startAt), (job) => applyJob(job), (id) => refetch(id)),
+    ]).then(() => {
+      listenStart = Date.now();
+    });
     return listenersReady;
   }
 
@@ -243,6 +365,10 @@
       auth = firebase.auth();
       auth.languageCode = 'ms';
       fs = firebase.firestore();
+      try {
+        // Simpanan dalam phone lebih besar (lalai 40MB): rekod lama kekal, kurang bacaan dari server
+        fs.settings({ cacheSizeBytes: 250 * 1024 * 1024, merge: true });
+      } catch (e) {}
       if (String(config.projectId || '').startsWith('demo-')) {
         // Untuk ujian dengan Firebase Emulator sahaja
         auth.useEmulator('http://127.0.0.1:9099', { disableWarnings: true });
@@ -330,16 +456,23 @@
     async allJobs(opts = {}) {
       await startListeners();
       if (opts.full && !fullLoaded) {
-        const snap = await fs.collection('jobs').get();
-        snap.forEach((doc) => {
-          maps.full.set(doc.id, fromDoc(doc));
-          seenIds.add(doc.id);
-        });
-        fullLoaded = true;
+        // Satu muatan sahaja walaupun dipanggil serentak (cth: carian + harga kali lepas)
+        if (!fullLoading) fullLoading = loadFull().finally(() => (fullLoading = null));
+        await fullLoading;
       }
       return merged();
     },
     isFullLoaded: () => fullLoaded,
+
+    /* Kod ambil sudah diguna mana-mana job? true / false, null = tak dapat semak (offline) */
+    async codeTaken(code) {
+      try {
+        const snap = await withTimeout(jobsCol().where('pickupCode', '==', String(code)).limit(1).get({ source: 'server' }), 5000);
+        return !snap.empty;
+      } catch (e) {
+        return null;
+      }
+    },
 
     /* Cari job melalui token resit (QR Kad Waranti) */
     async findByToken(token) {
@@ -484,7 +617,8 @@
       batch.delete(fs.collection('jobs').doc(id));
       if (job && job.receiptToken) batch.delete(fs.collection('receipts').doc(job.receiptToken));
       await batch.commit();
-      maps.full.delete(id);
+      forgetJob(id);
+      emit();
     },
 
     /* Gambar tambahan (cth bukti tolak claim): photos/{key}__{i} */
@@ -615,23 +749,22 @@
         await fs.disableNetwork();
       } catch (e) {}
       await fs.enableNetwork();
-      const queries = jobQueries();
-      const get = (q) => q.get({ source: 'server' });
-      let res;
+      const rec = loadSync();
+      const at = Date.now();
+      let snap;
       try {
-        res = await Promise.race([
-          Promise.all([get(queries.active), get(queries.recent)]),
-          new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms)),
-        ]);
+        // Hanya job yang berubah sejak sync terakhir (biasanya 0-5 bacaan)
+        snap = await withTimeout(changedSince(rec.at || listenStart || at).get({ source: 'server' }), ms);
       } catch (e) {
         console.warn('resync', e);
         return 'offline';
       }
-      const [a, r] = res;
-      maps.active.clear();
-      a.forEach((doc) => maps.active.set(doc.id, fromDoc(doc)));
-      r.forEach((doc) => maps.recent.set(doc.id, fromDoc(doc)));
-      [a, r].forEach((snap) => snap.forEach((doc) => noteJob(fromDoc(doc), false)));
+      snap.forEach((doc) => {
+        const j = fromDoc(doc);
+        applyJob(j, { fixActive: true });
+        noteJob(j, false);
+      });
+      saveSync({ at });
       emit();
       return 'ok';
     },

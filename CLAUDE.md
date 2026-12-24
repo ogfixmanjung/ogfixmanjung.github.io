@@ -76,9 +76,18 @@ App menyemak `version.json` dan memaparkan bar kemas kini kepada pengguna.
 - **Tukar status:** simpan **dahulu**, kemudian papar `waPrompt()` (butang hijau untuk buka WhatsApp). Jangan buka WhatsApp sebelum simpan.
 - **Data terkini:** sebelum ubah & simpan job, ambil salinan terkini dengan `freshJob()`. Halaman yang lama terbuka pegang log lama, dan rules akan tolak simpanan itu.
 - **Simpanan tahan konflik (v38):** `freshJob()` / `freshById()` ambil salinan dari **server** (`DB.getJobFresh`, tunggu 3 saat, kalau offline guna cache; simpanan sendiri yang belum sampai server diutamakan). Kalau server tolak simpanan (`permission-denied`, sebab phone pegang salinan lama), `putJob` ambil versi server, gabung (medan yang staff ini ubah + log/sejarah baru), dan simpan semula (maks 3 kali). Serahan yang dah direkod oleh staff lain tidak ditindih (`ogfix/sudah-diambil`). Kalau tetap gagal, paparan dikembalikan kepada data server dan amaran "BELUM tersimpan" keluar. Resit pelanggan dihantar sebagai fungsi `(j) => R.publicPayload(j, settings)` supaya dijana dari versi akhir.
+- **Jimat bacaan (v40):** Firebase percuma = 50,000 bacaan sehari (bila habis, app, kad dan resit tak boleh dimuat sampai kira-kira 4 petang waktu Malaysia). Jangan tambah kod yang baca banyak dokumen dari server berulang kali. Cara sekarang (`db-cloud.js`):
+  - Job aktif: listener biasa.
+  - Job 60 hari: dari cache phone + server `updatedAt > sync terakhir − 20 minit` (`changedSince`). Sync penuh dari server seminggu sekali. Rekod sync disimpan dalam `localStorage` `ogfixSync:UID`.
+  - Perubahan semasa app dibuka: listener `changedSince(masa buka)`.
+  - Job keluar dari senarai aktif: `refetch` (1 bacaan) supaya salinan lama tidak muncul balik.
+  - Refresh / balik ke app: `resync` ambil perubahan sahaja.
+  - Semua rekod (`allJobs({full})`): dari cache bila lengkap (`fullCount`) dan disync penuh < 7 hari; muatan serentak dikongsi (`fullLoading`).
+  - Cache Firestore 250MB.
+  - `kad.html` / `resit.html`: HTTP 429 → mesej "Server sibuk".
 - **Kad Waranti:** dihantar selepas serahan (butang dalam notis serahan) atau dari kad Waranti di halaman job / app Waranti. QR = link `kad.html?id=TOKEN`. App Waranti cari job ikut `receiptToken`.
 - **Mesej Siap:** templat `settings.siapMsg` dengan `{salam} {nama} {device} {resit} {kod} {harga} {link} {kedai} {nota}`. Baris yang kosong dibuang.
-- **Kod ambil (v39):** rawak, **tidak berulang**. `newPickupCode()` semak semua rekod (termasuk yang dah diambil) supaya carian kod hanya jumpa satu phone. 4 digit; bila 8,000 kod 4 digit dah diguna, tukar ke 5 digit. Kod lama yang dah sama sebelum v39 kekal. Carian tetap boleh cari kod lama dan memaparkannya sebagai "kod lama".
+- **Kod ambil (v39/v40):** rawak, **tidak berulang** (termasuk job yang dah diambil) supaya carian kod hanya jumpa satu phone. Mod cloud: `newPickupCode()` tanya database untuk kod itu sahaja (`DB.codeTaken`, ~1 bacaan; offline = semak dalam phone sahaja). 4 digit; bila 8 kod 4 digit berturut-turut dah diguna, tukar ke 5 digit. Kod lama yang dah sama sebelum v39 kekal. Carian tetap boleh cari kod lama dan memaparkannya sebagai "kod lama".
 - **Carian Senarai:** bila ada teks carian dan tapisan "Aktif", app cari dalam **semua rekod**.
 - **Claim waranti:** job claim ada `warrantyOf`. Semasa serahan, "Sambung waranti asal" menyimpan `pickup.warrantyEnd`.
 - **Waranti diasingkan (v30):** claim waranti dibuat dalam app Waranti sahaja (`waranti.html`). App utama tiada lagi halaman Claim, tapisan "Waranti aktif" atau butang Claim dalam borang Terima. Ia hanya ada link "🛡 App Waranti" / "Buka dalam app Waranti". Link lama `#/claim` dan `#/baru?claim=ID` dihala ke app Waranti. **Kekal dalam app utama:** pilih tempoh waranti semasa serahan, butang Hantar Kad Waranti, Tetapan waranti, dan job claim dalam Senarai / Kerja saya (technician repair macam biasa). Senarai "Waranti aktif" ada di halaman utama app Waranti.
